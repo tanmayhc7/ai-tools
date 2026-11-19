@@ -13,7 +13,7 @@
 <!-- badges -->
 <p align="center">
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-0A84FF?style=flat-square&logo=apple&logoColor=white">
-  <img alt="194 automated tests" src="https://img.shields.io/badge/automated%20tests-194-2EA043?style=flat-square">
+  <img alt="202 automated tests" src="https://img.shields.io/badge/automated%20tests-202-2EA043?style=flat-square">
   <img alt="Network code: none" src="https://img.shields.io/badge/network%20code-none-D29922?style=flat-square">
   <img alt="agent access: off by default" src="https://img.shields.io/badge/agent%20access-off%20by%20default-4F46E5?style=flat-square">
 </p>
@@ -118,6 +118,7 @@ On first launch, choose a **master password**. The app enforces:
 | Search | The search field above the list (matches name, service and notes) |
 | Lock now | 🔒 in the toolbar, or <kbd>⌘</kbd><kbd>L</kbd> |
 | Change auto-lock time | ⚙️ → **Auto-lock After** |
+| Get warned before a key expires | Set **Key expires** when adding the key; choose the warning time in ⚙️ → **Warn Before Expiry** |
 | Change master password | ⚙️ → **Change Master Password…** |
 | Back up to another drive | ⚙️ → **Export Encrypted Backup…** |
 | Let scripts and agents request keys | ⚙️ → **Agent Access…** (off by default) |
@@ -349,7 +350,7 @@ keyvault/
 └── assets/logo.png
 ```
 
-`./build.sh` runs all 194 tests before building. None of them touch your real vault.
+`./build.sh` runs all 202 tests before building. None of them touch your real vault.
 
 ---
 
