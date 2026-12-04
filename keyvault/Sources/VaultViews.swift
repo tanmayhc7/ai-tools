@@ -19,6 +19,7 @@ struct VaultView: View {
     @Local private var editing: EditorTarget?
     @Local private var changingPassword = false
     @Local private var errorMessage: String?
+    @Local private var envImport: EnvImportRequest?
 
     @Local private var filter = KeyFilter()
 
@@ -110,6 +111,7 @@ struct VaultView: View {
                         showingAgents = true
                     }
                     Divider()
+                    Button("Import from .env File…") { importEnv() }
                     Button("Export Encrypted Backup…") { exportBackup() }
                     Button("Show Vault File in Finder") {
                         NSWorkspace.shared.activateFileViewerSelecting([VaultStore.vaultURL])
@@ -131,10 +133,26 @@ struct VaultView: View {
         }
         .sheet(isPresented: $changingPassword) { ChangePasswordView() }
         .sheet(isPresented: $showingAgents) { AgentAccessView() }
+        .sheet(item: $envImport) { req in EnvImportView(request: req) }
         .alert("Something went wrong", isPresented: Binding(get: { errorMessage != nil },
                                                              set: { if !$0 { errorMessage = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(errorMessage ?? "") }
+    }
+
+    private func importEnv() {
+        let panel = NSOpenPanel()
+        panel.title = "Import from .env File"
+        panel.message = "Choose a .env file. You'll pick which lines to import before anything is saved."
+        panel.showsHiddenFiles = true          // .env files are hidden in Finder
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        run {
+            let lines = EnvFile.parse(try EnvFile.read(url))
+            guard !lines.isEmpty else { throw EnvImportError.empty }
+            envImport = EnvImportRequest(url: url, lines: lines)
+        }
     }
 
     private func exportBackup() {
@@ -474,6 +492,8 @@ struct EntryDetailView: View {
 struct EntryEditor: View {
     let target: EditorTarget
     let onSave: (APIKeyEntry) -> Void
+    @EnvironmentObject private var store: VaultStore
+    @Local private var suggestion: KeyDetector.Suggestion?
 
     @Environment(\.dismiss) private var dismiss
     @Local private var name: String
@@ -508,6 +528,25 @@ struct EntryEditor: View {
     }
 
     private var isNew: Bool { if case .new = target { return true }; return false }
+    private var editingID: APIKeyEntry.ID? { if case .edit(let e) = target { return e.id }; return nil }
+
+    private func article(_ word: String) -> String {
+        ["a", "e", "i", "o", "u"].contains(word.prefix(1).lowercased()) ? "an" : "a"
+    }
+
+    /// Cleans up what was pasted and fills in empty fields. Never overwrites what you typed.
+    private func applyPaste() {
+        if let (varName, value) = KeyDetector.splitAssignment(secret) {
+            secret = value                        // triggers onChange again with the bare key
+            if name.trimmingCharacters(in: .whitespaces).isEmpty { name = varName }
+            return
+        }
+        suggestion = KeyDetector.detect(secret)
+        guard let s = suggestion else { return }
+        if name.trimmingCharacters(in: .whitespaces).isEmpty { name = s.name }
+        if service.trimmingCharacters(in: .whitespaces).isEmpty { service = s.service }
+        if environment == nil, let env = s.environment { environment = env }
+    }
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var trimmedSecret: String { secret.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -529,11 +568,22 @@ struct EntryEditor: View {
                     }
                     .font(.system(.body, design: .monospaced))
                     .autocorrectionDisabled()
+                    .onChange(of: secret) { applyPaste() }
                     Button { showSecret.toggle() } label: {
                         Image(systemName: showSecret ? "eye.slash" : "eye")
                     }
                     .buttonStyle(.borderless)
                     .help(showSecret ? "Hide key" : "Show key")
+                }
+                if let suggestion {
+                    Label(suggestion.certain ? "Looks like \(article(suggestion.kind)) \(suggestion.kind)"
+                                             : "Possibly \(article(suggestion.kind)) \(suggestion.kind)",
+                          systemImage: "sparkles")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let dup = store.entry(withSecret: trimmedSecret, excluding: editingID) {
+                    Label("This key is already saved as “\(dup.name)”.", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(.orange)
                 }
                 Picker("Environment", selection: $environment) {
                     Text("None").tag(KeyEnvironment?.none)

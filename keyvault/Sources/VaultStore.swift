@@ -298,6 +298,18 @@ final class VaultStore: ObservableObject {
         try commit(entries + [entry])
     }
 
+    /// Adds several keys in one save (one backup, one write).
+    func add(contentsOf new: [APIKeyEntry]) throws {
+        guard !new.isEmpty else { return }
+        try commit(entries + new)
+    }
+
+    /// The saved key that already has this exact value, if any.
+    func entry(withSecret value: String, excluding id: APIKeyEntry.ID? = nil) -> APIKeyEntry? {
+        guard !value.isEmpty else { return nil }
+        return entries.first { $0.secret == value && $0.id != id }
+    }
+
     func update(_ entry: APIKeyEntry) throws {
         var list = entries
         guard let i = list.firstIndex(where: { $0.id == entry.id }) else { return }

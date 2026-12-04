@@ -1,7 +1,7 @@
 import Foundation
 
-// Shared secret-detection rules (identical copy in leakguard/, redact/ and contextpack/
-// so each tool builds on its own). Keep the copies in sync.
+// Shared secret-detection rules (identical copies in leakguard/, redact/, contextpack/, chatkeep/
+// and keyvault/, so each tool builds on its own). Keep the copies in sync: tools/check-shared.sh.
 
 struct SecretRule: Sendable {
     let id: String

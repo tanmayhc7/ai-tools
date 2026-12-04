@@ -15,7 +15,7 @@ check() {            # check <original> <copy> [<copy> ...]
 check keyvault/Sources/VaultCrypto.swift      leakguard/Sources/VaultCrypto.swift chatkeep/Sources/VaultCrypto.swift
 check keyvault/Sources/PasswordPolicy.swift   chatkeep/Sources/PasswordPolicy.swift
 check keyvault/Sources/Local.swift            leakguard/Sources/Local.swift redact/Sources/Local.swift contextpack/Sources/Local.swift chatkeep/Sources/Local.swift
-check leakguard/Sources/SecretRules.swift     redact/Sources/SecretRules.swift contextpack/Sources/SecretRules.swift chatkeep/Sources/SecretRules.swift
+check leakguard/Sources/SecretRules.swift     redact/Sources/SecretRules.swift contextpack/Sources/SecretRules.swift chatkeep/Sources/SecretRules.swift keyvault/Sources/SecretRules.swift
 check leakguard/Sources/GitRunner.swift       contextpack/Sources/GitRunner.swift
 check leakguard/Sources/SafeRead.swift        contextpack/Sources/SafeRead.swift
 check leakguard/Sources/VaultReader.swift     chatkeep/Sources/VaultReader.swift
