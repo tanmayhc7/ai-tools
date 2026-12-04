@@ -31,7 +31,20 @@ struct VaultView: View {
     var body: some View {
         NavigationSplitView {
             List(filtered, selection: $selection) { entry in
-                EntryRow(entry: entry).tag(entry.id)
+                EntryRow(entry: entry, warnDays: store.expiryWarnDays).tag(entry.id)
+            }
+            .safeAreaInset(edge: .top) {
+                let n = store.expiringEntries.count
+                if n > 0 {
+                    Button { selection = store.expiringEntries.first?.id } label: {
+                        Label("\(n) key\(n == 1 ? "" : "s") expired or expiring soon", systemImage: "exclamationmark.triangle.fill")
+                            .font(.callout).foregroundStyle(.orange)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                    }
+                    .buttonStyle(.plain)
+                    .background(.orange.opacity(0.12))
+                }
             }
             .searchable(text: $search, placement: .sidebar, prompt: "Search keys")
             .overlay {
@@ -68,6 +81,13 @@ struct VaultView: View {
                         Text("30 minutes").tag(30)
                         Text("Never").tag(0)
                     }
+                    Picker("Warn Before Expiry", selection: $store.expiryWarnDays) {
+                        Text("3 days").tag(3)
+                        Text("7 days").tag(7)
+                        Text("14 days").tag(14)
+                        Text("30 days").tag(30)
+                    }
+                    Toggle("Expiry Notifications", isOn: $store.expiryNotifications)
                     Button(agent.grants.isEmpty ? "Agent Access…" : "Agent Access (\(agent.grants.count) active)…") {
                         showingAgents = true
                     }
@@ -133,8 +153,16 @@ struct Avatar: View {
     }
 }
 
+enum ExpiryStyle {
+    static func color(_ s: ExpiryStatus) -> Color {
+        if case .expired = s { return .red }
+        return s.needsAttention ? .orange : .secondary
+    }
+}
+
 struct EntryRow: View {
     let entry: APIKeyEntry
+    var warnDays = 14
     var body: some View {
         HStack(spacing: 10) {
             Avatar(name: entry.name)
@@ -142,6 +170,10 @@ struct EntryRow: View {
                 Text(entry.name).lineLimit(1)
                 if !entry.service.isEmpty {
                     Text(entry.service).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                if case let st = entry.expiryStatus(warnDays: warnDays), st.needsAttention {
+                    Text(st.label).font(.caption2.weight(.semibold))
+                        .foregroundStyle(ExpiryStyle.color(st))
                 }
             }
         }
@@ -220,6 +252,16 @@ struct EntryDetailView: View {
                             Text("Modified").foregroundStyle(.secondary)
                             Text(entry.updatedAt.formatted(date: .abbreviated, time: .shortened))
                         }
+                        if let exp = entry.expiresAt {
+                            let st = entry.expiryStatus(warnDays: store.expiryWarnDays)
+                            GridRow {
+                                Text("Expires").foregroundStyle(.secondary)
+                                HStack(spacing: 6) {
+                                    Text(exp.formatted(date: .abbreviated, time: .omitted))
+                                    Text("· \(st.label)").foregroundStyle(ExpiryStyle.color(st))
+                                }
+                            }
+                        }
                     }
                     .font(.callout)
                 }
@@ -266,6 +308,9 @@ struct EntryEditor: View {
     @Local private var secret: String
     @Local private var notes: String
     @Local private var showSecret = false
+    @Local private var hasExpiry: Bool
+    @Local private var expiry: Date
+    private let offersExpiry: Bool
 
     init(target: EditorTarget, onSave: @escaping (APIKeyEntry) -> Void) {
         self.target = target
@@ -276,6 +321,11 @@ struct EntryEditor: View {
         _service = Local(wrappedValue: existing?.service ?? "")
         _secret = Local(wrappedValue: existing?.secret ?? "")
         _notes = Local(wrappedValue: existing?.notes ?? "")
+        _hasExpiry = Local(wrappedValue: existing?.expiresAt != nil)
+        _expiry = Local(wrappedValue: existing?.expiresAt ?? (Calendar.current.date(byAdding: .day, value: 90, to: Date()) ?? Date()))
+        // Keys saved before this feature are left alone: the field only appears for new keys,
+        // or for a key that already has an expiry.
+        offersExpiry = existing == nil || existing?.expiresAt != nil
     }
 
     private var isNew: Bool { if case .new = target { return true }; return false }
@@ -306,6 +356,20 @@ struct EntryEditor: View {
                     .buttonStyle(.borderless)
                     .help(showSecret ? "Hide key" : "Show key")
                 }
+                if offersExpiry {
+                    Toggle("Key expires", isOn: $hasExpiry)
+                    if hasExpiry {
+                        DatePicker("Expiry date", selection: $expiry, in: Date()..., displayedComponents: .date)
+                        HStack {
+                            Text("Quick set").foregroundStyle(.secondary)
+                            ForEach([30, 90, 365], id: \.self) { d in
+                                Button(d == 365 ? "1 year" : "\(d) days") {
+                                    expiry = Calendar.current.date(byAdding: .day, value: d, to: Date()) ?? expiry
+                                }.buttonStyle(.link)
+                            }
+                        }.font(.callout)
+                    }
+                }
                 TextField("Notes", text: $notes, prompt: Text("Optional"), axis: .vertical)
                     .lineLimit(3...6)
             }
@@ -333,6 +397,7 @@ struct EntryEditor: View {
         entry.service = service.trimmingCharacters(in: .whitespacesAndNewlines)
         entry.secret = trimmedSecret
         entry.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        if offersExpiry { entry.expiresAt = hasExpiry ? Calendar.current.startOfDay(for: expiry) : nil }
         onSave(entry)
         dismiss()
     }

@@ -256,6 +256,30 @@ func runAll() async {
         _ = await holding
     }
 
+    // --- Key expiry
+    do {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
+        let now = cal.date(from: DateComponents(year: 2030, month: 6, day: 10, hour: 15))!
+        func entry(_ offsetDays: Int?) -> APIKeyEntry {
+            var e = APIKeyEntry(name: "k", service: "", secret: "s", notes: "")
+            if let o = offsetDays { e.expiresAt = cal.date(byAdding: .day, value: o, to: cal.startOfDay(for: now)) }
+            return e
+        }
+        check(entry(nil).expiryStatus(now: now, warnDays: 14, calendar: cal) == .none, "expiry: no date set means no status")
+        check(entry(60).expiryStatus(now: now, warnDays: 14, calendar: cal) == .valid(daysLeft: 60), "expiry: far away is valid")
+        check(entry(14).expiryStatus(now: now, warnDays: 14, calendar: cal) == .soon(daysLeft: 14), "expiry: edge of the warning window is soon")
+        check(entry(0).expiryStatus(now: now, warnDays: 14, calendar: cal) == .soon(daysLeft: 0), "expiry: still valid through the whole expiry day")
+        check(entry(-1).expiryStatus(now: now, warnDays: 14, calendar: cal) == .expired(daysAgo: 1), "expiry: the day after is expired")
+        let plan = ExpiryNotifier.plan(for: [entry(30), entry(nil), entry(-5)], warnDays: 7, now: now, calendar: cal)
+        check(plan.count == 2 && plan[0].date < plan[1].date, "notify: two alerts (warning, expiry day) for the one future key, none for the rest", detail: "\(plan.count)")
+        check(plan.allSatisfy { !$0.body.contains("k") || $0.body == "A key in your vault expires soon." || $0.body == "A key in your vault expires today." }, "notify: text is generic and never names a key")
+        // A vault saved before this feature loads untouched, with no expiry invented for it.
+        let legacy = Data(#"{"id":"11111111-1111-1111-1111-111111111111","name":"Old","service":"s","secret":"x","notes":"","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:00:00Z"}"#.utf8)
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+        let old = try? dec.decode(APIKeyEntry.self, from: legacy)
+        check(old != nil && old?.expiresAt == nil && old?.expiryStatus(warnDays: 14) == ExpiryStatus.none, "expiry: a key saved before this feature decodes with no expiry")
+    }
+
     agent.setEnabled(false)
     try? FileManager.default.removeItem(atPath: home)
     try? FileManager.default.removeItem(at: work)

@@ -10,6 +10,8 @@ struct APIKeyEntry: Codable, Identifiable, Hashable {
     var notes: String
     var createdAt = Date()
     var updatedAt = Date()
+    /// Optional. Keys saved before this field existed simply have none, and are never rewritten for it.
+    var expiresAt: Date? = nil
 }
 
 private struct VaultContents: Codable {
@@ -28,6 +30,12 @@ final class VaultStore: ObservableObject {
     /// Called whenever the vault locks, so agent grants are revoked at the same moment.
     var onLock: (() -> Void)?
     private(set) var agent: AgentAccess!
+    @Published var expiryWarnDays: Int {
+        didSet { UserDefaults.standard.set(expiryWarnDays, forKey: "expiryWarnDays"); rescheduleExpiryAlerts() }
+    }
+    @Published var expiryNotifications: Bool {
+        didSet { UserDefaults.standard.set(expiryNotifications, forKey: "expiryNotifications"); rescheduleExpiryAlerts() }
+    }
     @Published var autoLockMinutes: Int {
         didSet { UserDefaults.standard.set(autoLockMinutes, forKey: "autoLockMinutes") }
     }
@@ -60,6 +68,8 @@ final class VaultStore: ObservableObject {
     init(approver: (any Approving)? = nil, agentConfig: AccessController.Config = .init()) {
         let saved = UserDefaults.standard.object(forKey: "autoLockMinutes") as? Int
         autoLockMinutes = saved ?? 5
+        expiryWarnDays = UserDefaults.standard.object(forKey: "expiryWarnDays") as? Int ?? 14
+        expiryNotifications = UserDefaults.standard.object(forKey: "expiryNotifications") as? Bool ?? true
         phase = FileManager.default.fileExists(atPath: Self.vaultURL.path) ? .locked : .setup
         let until = UserDefaults.standard.double(forKey: "unlockBlockedUntil")
         if until > Date().timeIntervalSince1970 { unlockBlockedUntil = Date(timeIntervalSince1970: until) }
@@ -130,6 +140,7 @@ final class VaultStore: ObservableObject {
         lastActivity = Date()
         phase = .unlocked
         unlockRequestNote = nil
+        rescheduleExpiryAlerts()
         if file.iterations < VaultCrypto.upgradeThreshold {
             Task { try? await upgradeKDF(password: password) }
         }
@@ -226,6 +237,18 @@ final class VaultStore: ObservableObject {
         guard let key else { throw VaultError.locked }
         try write(entries: newEntries, key: key, salt: salt, iterations: iterations)
         entries = newEntries
+        rescheduleExpiryAlerts()
+    }
+
+    func rescheduleExpiryAlerts() {
+        guard phase == .unlocked else { return }   // while locked the last schedule stays in place
+        ExpiryNotifier.reschedule(entries: entries, warnDays: expiryWarnDays, enabled: expiryNotifications)
+    }
+
+    /// Keys that are expired or inside the warning window, soonest first.
+    var expiringEntries: [APIKeyEntry] {
+        entries.filter { $0.expiryStatus(warnDays: expiryWarnDays).needsAttention }
+            .sorted { ($0.expiresAt ?? .distantFuture) < ($1.expiresAt ?? .distantFuture) }
     }
 
     // MARK: Clipboard

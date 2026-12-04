@@ -89,6 +89,7 @@ flowchart TB
 | `AgentAccess.swift` | The on/off switch, and the link between the handoff and the real vault | how it is wired up |
 | `ApprovalPresenter.swift` | The Allow or Deny window | what you click |
 | `AgentViews.swift` | The Agent Access panel (switch, active access, activity log) | the settings panel |
+| `KeyExpiry.swift` | Optional expiry dates: the status of each key, and the generic reminders macOS shows | expiry warnings |
 | `Foreground.swift`, `Logo.swift`, `Local.swift` | Small helpers. `Local` stands in for a SwiftUI feature that needs full Xcode | little things |
 
 Also here: `agent/keyvault_client.py` (the Python client), `tests/` (everything is tested), `build.sh`.
@@ -165,6 +166,14 @@ KeyVault keeps the 10 newest encrypted backups. Changing the master password del
 The vault locks when you press Lock, when you are idle (`autoLockMinutes`; a 10-second timer checks), when the Mac sleeps, when the screen locks, when the user session switches, and on quit. Locking sets the key to nothing and empties the entries. A counter, `lockGeneration`, makes sure an unlock that was still working when you locked is thrown away.
 
 Wrong passwords: after 3 in a row the app refuses attempts for 5 seconds, then 10, 20, and so on up to 5 minutes. The counters are saved so quitting doesn't reset them.
+
+### Expiry dates (`KeyExpiry.swift`)
+
+A key can have an optional expiry date (`expiresAt`). Keys saved before this field existed have none, and are never rewritten to add one: the editor only offers the field for new keys, or for keys that already have a date.
+
+- A key is valid through the **whole** expiry day. Inside the warning window (⚙️ → **Warn Before Expiry**, 14 days by default) it is "expiring soon"; after the day it is "expired". The list shows a banner and a coloured label.
+- Each time the vault is saved or unlocked, `ExpiryNotifier` replaces its scheduled macOS notifications: one at 9:00 on the first day of the warning window, one at 9:00 on the expiry day. They fire even while the vault is locked or the app is closed.
+- **Privacy trade-off.** Notifications show on the lock screen, so their text never names a key ("A key in your vault expires soon"). The fire dates themselves are stored by macOS outside the vault. To avoid that, turn off ⚙️ → **Expiry Notifications**, which removes them; the in-app warnings still work.
 
 ### Other protections, in `VaultStore` and `KeyVaultApp`
 
@@ -285,7 +294,7 @@ Two ideas worth knowing:
 |---|---|---|
 | `tests/main.swift` | 25 | encryption, tampering, wrong passwords, password policy |
 | `tests/agent/main.swift` | 123 | message parsing, process inspection, every rule, and attacks on real sockets: garbage, floods, a client that vanishes, planted sockets, a wrong-user caller |
-| `tests/integration/main.swift` | 30 | the **real** app model running in a throwaway home folder, with a stand-in for the approval window |
+| `tests/integration/main.swift` | 38 | the **real** app model running in a throwaway home folder, with a stand-in for the approval window |
 | `agent/tests/test_client.py` | 16 | the Python client, including refusing unsafe sockets |
 
 Run one yourself:
