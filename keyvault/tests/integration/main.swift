@@ -257,6 +257,34 @@ func runAll() async {
         _ = await holding
     }
 
+    // --- Key history
+    do {
+        let t0 = Date()
+        var e = APIKeyEntry(name: "k", service: "", secret: "new-1", notes: "")
+        e.recordReplaced("old-0", at: t0, keepDays: 30)
+        check(e.previous.map(\.secret) == ["old-0"], "history: replacing a key keeps the old value")
+        var same = e; same.recordReplaced("new-1", at: t0, keepDays: 30)
+        check(same.previous.count == 1, "history: an unchanged key adds nothing")
+        var off = APIKeyEntry(name: "k", service: "", secret: "b", notes: ""); off.recordReplaced("a", at: t0, keepDays: 0)
+        check(off.history == nil, "history: nothing kept when switched off")
+        var many = APIKeyEntry(name: "k", service: "", secret: "s9", notes: "")
+        for i in 0..<9 { many.recordReplaced("s\(i)", at: t0.addingTimeInterval(Double(i)), keepDays: 30) }
+        check(many.previous.count == KeyHistory.maxVersions && many.previous.first?.secret == "s8", "history: at most \(KeyHistory.maxVersions), newest first")
+        check(e.liveHistory(now: t0.addingTimeInterval(29 * 86400), keepDays: 30).count == 1
+              && e.liveHistory(now: t0.addingTimeInterval(31 * 86400), keepDays: 30).isEmpty, "history: old values expire after the keep window")
+        var pruned = e
+        check(pruned.pruneHistory(now: t0.addingTimeInterval(31 * 86400), keepDays: 30) && pruned.history == nil, "history: expired values are removed on save")
+        var untouched = APIKeyEntry(name: "k", service: "", secret: "x", notes: "")
+        check(!untouched.pruneHistory(now: t0, keepDays: 30) && untouched.history == nil, "history: keys without history are left alone")
+        var r = e
+        r.restorePrevious(r.previous[0], at: t0.addingTimeInterval(60), keepDays: 30)
+        check(r.secret == "old-0" && r.previous.map(\.secret) == ["new-1"], "history: going back swaps current and previous")
+        r.restorePrevious(r.previous[0], at: t0.addingTimeInterval(120), keepDays: 30)
+        check(r.secret == "new-1" && r.previous.map(\.secret) == ["old-0"], "history: and you can switch back again")
+        r.restorePrevious(PreviousSecret(secret: "never-stored", replacedAt: t0), at: t0, keepDays: 30)
+        check(r.secret == "new-1", "history: only a stored version can be restored")
+    }
+
     // --- Tags, environments, favourites
     do {
         check(KeyTags.parse("Work, AI,  work, ,ai") == ["work", "ai"], "tags: trimmed, lowercased, de-duplicated")

@@ -91,6 +91,7 @@ flowchart TB
 | `AgentViews.swift` | The Agent Access panel (switch, active access, activity log) | the settings panel |
 | `TouchIDUnlock.swift` | Unlocking with a fingerprint: the vault key sealed to a Secure Enclave key | Touch ID |
 | `KeyOrganization.swift` | Tags, environments, favourites, and the filter and sort order of the list | finding keys |
+| `KeyHistory.swift` | Previous values of a key after you replace it, and rolling back | key history |
 | `KeyExpiry.swift` | Optional expiry dates: the status of each key, and the generic reminders macOS shows | expiry warnings |
 | `Foreground.swift`, `Logo.swift`, `Local.swift` | Small helpers. `Local` stands in for a SwiftUI feature that needs full Xcode | little things |
 
@@ -195,6 +196,14 @@ Three optional fields on each key: `tags` (up to 10, lowercased, 24 characters e
 `environment` is stored as plain text rather than as the `KeyEnvironment` enum. If a future version adds a new environment and you open the vault with an older KeyVault, the unknown value is simply ignored instead of making the vault fail to load.
 
 `KeyFilter.apply` does the search, the filter and the sort (favourites first, then by name) in one place, with no UI code, so it is fully tested.
+
+### Key history (`KeyHistory.swift`)
+
+When you edit a key and its value changes, `VaultStore.update` stores the old value in the key's optional `history` list (newest first, at most 5, the same value never twice). Like everything else it lives inside the encrypted vault.
+
+- Old values are kept for `keyHistoryDays` (⚙️ → **Keep Replaced Keys For**: 7, 30 or 90 days, or not at all). Every save drops values past that window. Choosing **Don't keep** removes them all at the next save.
+- **Use This Key** swaps: the old value becomes current and the current one becomes the newest previous value, so a rollback can itself be undone.
+- Scripts and agents only ever receive the current value, and LeakGuard only checks current values.
 
 ### Expiry dates (`KeyExpiry.swift`)
 
@@ -323,7 +332,7 @@ Two ideas worth knowing:
 |---|---|---|
 | `tests/main.swift` | 25 | encryption, tampering, wrong passwords, password policy |
 | `tests/agent/main.swift` | 123 | message parsing, process inspection, every rule, and attacks on real sockets: garbage, floods, a client that vanishes, planted sockets, a wrong-user caller |
-| `tests/integration/main.swift` | 61 | the **real** app model running in a throwaway home folder, with a stand-in for the approval window |
+| `tests/integration/main.swift` | 71 | the **real** app model running in a throwaway home folder, with a stand-in for the approval window |
 | `agent/tests/test_client.py` | 16 | the Python client, including refusing unsafe sockets |
 
 Run one yourself:
