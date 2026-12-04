@@ -16,6 +16,15 @@ struct APIKeyEntry: Codable, Identifiable, Hashable {
     var environment: String? = nil
     var isFavorite: Bool? = nil
     var history: [PreviousSecret]? = nil
+    /// "never" = never hand this key to scripts or agents. Missing = ask each time.
+    var agentAccess: String? = nil
+}
+
+extension APIKeyEntry {
+    var agentNever: Bool {
+        get { agentAccess == "never" }
+        set { agentAccess = newValue ? "never" : nil }
+    }
 }
 
 private struct VaultContents: Codable {
@@ -44,6 +53,10 @@ final class VaultStore: ObservableObject {
     /// How long replaced key values are kept (0 = not kept).
     @Published var keyHistoryDays: Int {
         didSet { UserDefaults.standard.set(keyHistoryDays, forKey: "keyHistoryDays") }
+    }
+    /// Expired keys are refused to scripts and agents without asking.
+    @Published var agentRefuseExpired: Bool {
+        didSet { UserDefaults.standard.set(agentRefuseExpired, forKey: "agentRefuseExpired") }
     }
     @Published var autoLockMinutes: Int {
         didSet { UserDefaults.standard.set(autoLockMinutes, forKey: "autoLockMinutes") }
@@ -77,6 +90,7 @@ final class VaultStore: ObservableObject {
     init(approver: (any Approving)? = nil, agentConfig: AccessController.Config = .init()) {
         let saved = UserDefaults.standard.object(forKey: "autoLockMinutes") as? Int
         autoLockMinutes = saved ?? 5
+        agentRefuseExpired = UserDefaults.standard.object(forKey: "agentRefuseExpired") as? Bool ?? true
         keyHistoryDays = UserDefaults.standard.object(forKey: "keyHistoryDays") as? Int ?? 30
         expiryWarnDays = UserDefaults.standard.object(forKey: "expiryWarnDays") as? Int ?? 14
         expiryNotifications = UserDefaults.standard.object(forKey: "expiryNotifications") as? Bool ?? true
