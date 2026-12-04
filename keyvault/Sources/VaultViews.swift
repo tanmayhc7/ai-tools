@@ -94,6 +94,12 @@ struct VaultView: View {
                         Text("30 days").tag(30)
                     }
                     Toggle("Expiry Notifications", isOn: $store.expiryNotifications)
+                    Picker("Keep Replaced Keys For", selection: $store.keyHistoryDays) {
+                        Text("7 days").tag(7)
+                        Text("30 days").tag(30)
+                        Text("90 days").tag(90)
+                        Text("Don't keep").tag(0)
+                    }
                     if TouchIDUnlock.hardwareAvailable {
                         Toggle("Unlock with Touch ID", isOn: Binding(get: { store.touchIDEnabled },
                                                                      set: { on in run { try store.setTouchID(on) } }))
@@ -160,6 +166,41 @@ struct Avatar: View {
             .foregroundStyle(.white)
             .frame(width: size, height: size)
             .background(color.gradient, in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+    }
+}
+
+struct PreviousKeyRow: View {
+    let version: PreviousSecret
+    let keepDays: Int
+    let onRestore: () -> Void
+    let onForget: () -> Void
+    @EnvironmentObject private var store: VaultStore
+    @Local private var revealed = false
+
+    private var masked: String {
+        String(repeating: "•", count: 12) + (version.secret.count > 12 ? String(version.secret.suffix(4)) : "")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(revealed ? version.secret : masked)
+                .font(.system(.callout, design: .monospaced))
+                .textSelection(.enabled)
+                .lineLimit(revealed ? nil : 1)
+            HStack(spacing: 10) {
+                Text("Replaced \(version.replacedAt.formatted(.relative(presentation: .named)))")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button(revealed ? "Hide" : "Reveal") { revealed.toggle() }
+                Button("Copy") { store.copyToClipboard(version.secret) }
+                Button("Use This Key", action: onRestore)
+                Button(role: .destructive, action: onForget) { Image(systemName: "trash") }
+                    .help("Forget this old key now")
+            }
+            .buttonStyle(.link).font(.caption)
+        }
+        .padding(10)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -273,6 +314,7 @@ struct EntryDetailView: View {
     @Local private var revealed = false
     @Local private var copiedAt: Date?
     @Local private var confirmDelete = false
+    @Local private var restoring: PreviousSecret?
 
     private var masked: String {
         let tail = entry.secret.count > 12 ? String(entry.secret.suffix(4)) : ""
@@ -334,6 +376,21 @@ struct EntryDetailView: View {
                     }
                 }
 
+                let older = entry.liveHistory(now: Date(), keepDays: store.keyHistoryDays)
+                if !older.isEmpty {
+                    section("Previous keys") {
+                        VStack(alignment: .leading, spacing: 10) {
+                            ForEach(older, id: \.self) { v in
+                                PreviousKeyRow(version: v, keepDays: store.keyHistoryDays,
+                                               onRestore: { restoring = v },
+                                               onForget: { try? store.forgetPrevious(entry.id, v) })
+                            }
+                            Text("Kept for \(store.keyHistoryDays) days after being replaced, encrypted like everything else. Scripts and agents only ever get the current key.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
                 if !entry.notes.isEmpty {
                     section("Notes") {
                         Text(entry.notes).textSelection(.enabled)
@@ -378,6 +435,15 @@ struct EntryDetailView: View {
             guard copiedAt != nil else { return }
             try? await Task.sleep(for: .seconds(VaultStore.clipboardClearSeconds))
             copiedAt = nil
+        }
+        .confirmationDialog("Go back to the previous key?",
+                            isPresented: Binding(get: { restoring != nil }, set: { if !$0 { restoring = nil } })) {
+            Button("Use Previous Key") {
+                if let v = restoring { try? store.restorePrevious(entry.id, v) }
+                restoring = nil
+            }
+        } message: {
+            Text("The current key moves to Previous keys, so you can switch back.")
         }
         .confirmationDialog("Delete “\(entry.name)”?", isPresented: $confirmDelete) {
             Button("Delete", role: .destructive, action: onDelete)

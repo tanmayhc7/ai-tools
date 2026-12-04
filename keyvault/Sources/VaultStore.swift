@@ -15,6 +15,7 @@ struct APIKeyEntry: Codable, Identifiable, Hashable {
     var tags: [String]? = nil
     var environment: String? = nil
     var isFavorite: Bool? = nil
+    var history: [PreviousSecret]? = nil
 }
 
 private struct VaultContents: Codable {
@@ -39,6 +40,10 @@ final class VaultStore: ObservableObject {
     }
     @Published var expiryNotifications: Bool {
         didSet { UserDefaults.standard.set(expiryNotifications, forKey: "expiryNotifications"); rescheduleExpiryAlerts() }
+    }
+    /// How long replaced key values are kept (0 = not kept).
+    @Published var keyHistoryDays: Int {
+        didSet { UserDefaults.standard.set(keyHistoryDays, forKey: "keyHistoryDays") }
     }
     @Published var autoLockMinutes: Int {
         didSet { UserDefaults.standard.set(autoLockMinutes, forKey: "autoLockMinutes") }
@@ -72,6 +77,7 @@ final class VaultStore: ObservableObject {
     init(approver: (any Approving)? = nil, agentConfig: AccessController.Config = .init()) {
         let saved = UserDefaults.standard.object(forKey: "autoLockMinutes") as? Int
         autoLockMinutes = saved ?? 5
+        keyHistoryDays = UserDefaults.standard.object(forKey: "keyHistoryDays") as? Int ?? 30
         expiryWarnDays = UserDefaults.standard.object(forKey: "expiryWarnDays") as? Int ?? 14
         expiryNotifications = UserDefaults.standard.object(forKey: "expiryNotifications") as? Bool ?? true
         phase = FileManager.default.fileExists(atPath: Self.vaultURL.path) ? .locked : .setup
@@ -272,6 +278,7 @@ final class VaultStore: ObservableObject {
         guard let i = list.firstIndex(where: { $0.id == entry.id }) else { return }
         var e = entry
         e.updatedAt = Date()
+        e.recordReplaced(list[i].secret, at: e.updatedAt, keepDays: keyHistoryDays)
         list[i] = e
         try commit(list)
     }
@@ -283,13 +290,31 @@ final class VaultStore: ObservableObject {
         try commit(list)
     }
 
+    func restorePrevious(_ id: APIKeyEntry.ID, _ version: PreviousSecret) throws {
+        var list = entries
+        guard let i = list.firstIndex(where: { $0.id == id }) else { return }
+        list[i].restorePrevious(version, at: Date(), keepDays: keyHistoryDays)
+        try commit(list)
+    }
+
+    func forgetPrevious(_ id: APIKeyEntry.ID, _ version: PreviousSecret?) throws {
+        var list = entries
+        guard let i = list.firstIndex(where: { $0.id == id }) else { return }
+        let rest = version.map { v in list[i].previous.filter { $0 != v } } ?? []
+        list[i].history = rest.isEmpty ? nil : rest
+        try commit(list)
+    }
+
     func delete(id: APIKeyEntry.ID) throws {
         try commit(entries.filter { $0.id != id })
     }
 
     /// Saves first, then updates the UI — so what you see is always what is on disk.
-    private func commit(_ newEntries: [APIKeyEntry]) throws {
+    private func commit(_ incoming: [APIKeyEntry]) throws {
         guard let key else { throw VaultError.locked }
+        var newEntries = incoming
+        let now = Date()
+        for i in newEntries.indices { _ = newEntries[i].pruneHistory(now: now, keepDays: keyHistoryDays) }
         try write(entries: newEntries, key: key, salt: salt, iterations: iterations)
         entries = newEntries
         rescheduleExpiryAlerts()
