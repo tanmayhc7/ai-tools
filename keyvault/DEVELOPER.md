@@ -93,6 +93,9 @@ flowchart TB
 | `KeyOrganization.swift` | Tags, environments, favourites, and the filter and sort order of the list | finding keys |
 | `KeyHistory.swift` | Previous values of a key after you replace it, and rolling back | key history |
 | `QuickCopy.swift` | The menu-bar list, the ⌥⌘K floating panel and the global shortcut | quick copy |
+| `KeyDetector.swift` | Recognising a pasted key, cleaning up a pasted `.env` line, and reading `.env` files | auto-detect, import |
+| `EnvImportView.swift` | The "Import from .env File" window | import |
+| `SecretRules.swift` | The key patterns, an identical copy of LeakGuard's | auto-detect |
 | `KeyExpiry.swift` | Optional expiry dates: the status of each key, and the generic reminders macOS shows | expiry warnings |
 | `Foreground.swift`, `Logo.swift`, `Local.swift` | Small helpers. `Local` stands in for a SwiftUI feature that needs full Xcode | little things |
 
@@ -215,6 +218,16 @@ One SwiftUI view, `QuickCopyView`, is shown in two places: the menu-bar icon (a 
 - The shortcut uses Carbon's `RegisterEventHotKey`, which needs no Accessibility permission and can't see other keystrokes. ⚙️ → **Quick Copy Shortcut** turns it off.
 - The panel is excluded from screen capture and closes as soon as it loses focus.
 - With **Show in Menu Bar** on, closing the main window leaves KeyVault running in the menu bar. Auto-lock still applies.
+
+### Auto-detect, duplicates and `.env` import (`KeyDetector.swift`)
+
+**Auto-detect.** When you paste into the key field, `KeyDetector.detect` runs LeakGuard's patterns (`SecretRules`) on it. If one pattern matches the **whole** value, the editor shows "Looks like an Anthropic API key" and fills in Name and Service, plus Environment for Stripe live or test keys, but only where those fields are empty. A bare `sk-…` key is reported as "Possibly" OpenAI, because other providers use that prefix too. Nothing is sent anywhere, and nothing checks whether a key works.
+
+**Pasted `.env` lines.** `OPENAI_API_KEY="sk-…"` becomes the bare key, with `OPENAI_API_KEY` as the name. To avoid breaking base64 keys that end in `=`, this only happens when the left side is an all-caps variable name and the value has at least 8 characters.
+
+**Duplicates.** `VaultStore.entry(withSecret:)` finds a saved key with the same value. The editor warns ("already saved as …") but still lets you save.
+
+**Import from `.env`.** `EnvFile.read` opens the file without following symlinks, refuses anything that isn't a plain file or is over 1 MB, then `EnvFile.parse` reads `NAME=value` lines (with `export`, quotes and comments handled, the last duplicate winning, and multi-line values skipped). Lines whose value is a recognised key or whose name sounds secret (`…KEY`, `…TOKEN`, `…PASSWORD`…) start ticked; values already in the vault start unticked and are labelled. Nothing is saved until you press Import, which writes once. Afterwards KeyVault offers to move the file to the Trash; it never deletes it.
 
 ### Expiry dates (`KeyExpiry.swift`)
 
@@ -354,7 +367,7 @@ Two rules are checked **before** any existing access window and before any dialo
 |---|---|---|
 | `tests/main.swift` | 25 | encryption, tampering, wrong passwords, password policy |
 | `tests/agent/main.swift` | 130 | message parsing, process inspection, every rule, and attacks on real sockets: garbage, floods, a client that vanishes, planted sockets, a wrong-user caller |
-| `tests/integration/main.swift` | 79 | the **real** app model running in a throwaway home folder, with a stand-in for the approval window |
+| `tests/integration/main.swift` | 99 | the **real** app model running in a throwaway home folder, with a stand-in for the approval window |
 | `agent/tests/test_client.py` | 16 | the Python client, including refusing unsafe sockets |
 
 Run one yourself:
@@ -394,7 +407,7 @@ Don't, unless you must. Every new operation is new attack surface. If you must: 
 ## Gotchas
 
 - **Don't use `@State`.** On the command-line tools alone it needs a compiler plugin that ships only with full Xcode. The project uses its own `@Local` wrapper (`Local.swift`) instead.
-- **Shared files are copies.** `VaultCrypto.swift`, `PasswordPolicy.swift` and `Local.swift` are also used by other tools. Change the original in `keyvault/` and run `tools/check-shared.sh`.
+- **Shared files are copies.** `VaultCrypto.swift`, `PasswordPolicy.swift` and `Local.swift` are also used by other tools. Change the original in `keyvault/` and run `tools/check-shared.sh`. `SecretRules.swift` goes the other way: the original is LeakGuard's, and this is a copy.
 - **Never show request text unsanitised.** Everything a script sends can be hostile. Display goes through `AgentProtocol.sanitize`, and the window uses verbatim text, never Markdown.
 - **Don't add a way around the approval window.** There is no "always allow" on purpose.
 

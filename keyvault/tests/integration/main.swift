@@ -281,6 +281,62 @@ func runAll() async {
         _ = await holding
     }
 
+    // --- Auto-detect, .env parsing (fake keys are assembled at run time so this file has none)
+    do {
+        let body = String(repeating: "aB3dE5gH7j", count: 5)
+        let ant = "sk-" + "ant-api03-" + body
+        let oai = "sk-" + "proj-" + body
+        let plain = "sk-" + body
+        let gh = "ghp" + "_" + String(body.prefix(36))
+        let aws = "AKIA" + "ABCDEFGHIJKLMNOP"
+        let stripeTest = "sk" + "_test_" + String(body.prefix(24))
+        let stripeLive = "sk" + "_live_" + String(body.prefix(24))
+        check(KeyDetector.detect(ant)?.name == "Anthropic" && KeyDetector.detect(ant)?.service == "api.anthropic.com", "detect: Anthropic, not mistaken for OpenAI")
+        check(KeyDetector.detect(oai)?.name == "OpenAI" && KeyDetector.detect(oai)?.certain == true, "detect: OpenAI project key")
+        check(KeyDetector.detect(plain)?.certain == false, "detect: a bare sk- key is only 'possibly' OpenAI")
+        check(KeyDetector.detect(gh)?.service == "github.com", "detect: GitHub token")
+        check(KeyDetector.detect(aws)?.name == "AWS", "detect: AWS access key ID")
+        check(KeyDetector.detect(stripeTest)?.environment == .test && KeyDetector.detect(stripeLive)?.environment == .production, "detect: Stripe test vs live")
+        check(KeyDetector.detect("  " + ant + "\n")?.name == "Anthropic", "detect: surrounding spaces and newlines are ignored")
+        check(KeyDetector.detect("hello world") == nil && KeyDetector.detect(String(repeating: "x", count: 40)) == nil, "detect: unrecognised text gives no guess")
+        check(KeyDetector.detect("my key is " + ant) == nil, "detect: only a whole pasted key counts, not a key inside a sentence")
+
+        let split = KeyDetector.splitAssignment("export OPENAI_API_KEY=\"" + oai + "\"")
+        check(split?.name == "OPENAI_API_KEY" && split?.value == oai, "paste: a .env line becomes the bare key and a name")
+        check(KeyDetector.splitAssignment("dGhpcyBpcyBiYXNlNjQ=") == nil && KeyDetector.splitAssignment("abcdef==") == nil, "paste: keys ending in = are never split")
+
+        let env = """
+        # comment
+        export ANTHROPIC_API_KEY=\(ant)
+        OPENAI_API_KEY="\(oai)"
+        STRIPE_KEY='\(stripeTest)'   
+        PORT=3000
+        DEBUG=true # inline comment
+        EMPTY=
+        MULTI="-----BEGIN
+        not a line
+        PORT=4000
+        """
+        let lines = EnvFile.parse(env)
+        check(lines.map(\.name) == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "STRIPE_KEY", "PORT", "DEBUG"], ".env: names, export, quotes; empty and broken lines skipped", detail: lines.map(\.name).joined(separator: ","))
+        check(lines.first { $0.name == "OPENAI_API_KEY" }?.value == oai && lines.first { $0.name == "STRIPE_KEY" }?.value == stripeTest, ".env: quotes removed from values")
+        check(lines.first { $0.name == "PORT" }?.value == "4000" && lines.first { $0.name == "DEBUG" }?.value == "true", ".env: last value wins; inline comments dropped")
+        let ticked = lines.filter(EnvFile.looksSecret).map(\.name)
+        check(ticked == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "STRIPE_KEY"], ".env: keys are ticked, PORT and DEBUG are not", detail: ticked.joined(separator: ","))
+        check(EnvFile.looksSecret(.init(name: "DB_PASSWORD", value: "correct-horse-battery")), ".env: secret-sounding names are ticked even with an unknown format")
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("kv-env-\(UUID().uuidString)")
+        try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let real = dir.appendingPathComponent(".env"); try! env.write(to: real, atomically: true, encoding: .utf8)
+        let link = dir.appendingPathComponent("linked.env"); try! FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        let big = dir.appendingPathComponent("big.env"); try! Data(count: EnvFile.maxBytes + 1).write(to: big)
+        check((try? EnvFile.read(real)) == env, ".env: a plain file is read")
+        check((try? EnvFile.read(link)) == nil, ".env: a symlink is refused")
+        check((try? EnvFile.read(big)) == nil, ".env: a file over 1 MB is refused")
+        check((try? EnvFile.read(dir)) == nil, ".env: a folder is refused")
+        try? FileManager.default.removeItem(at: dir)
+    }
+
     // --- Quick copy search
     do {
         func mk(_ n: String, fav: Bool = false, service: String = "") -> APIKeyEntry {
