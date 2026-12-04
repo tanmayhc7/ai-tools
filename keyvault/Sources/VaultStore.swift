@@ -58,6 +58,15 @@ final class VaultStore: ObservableObject {
     @Published var agentRefuseExpired: Bool {
         didSet { UserDefaults.standard.set(agentRefuseExpired, forKey: "agentRefuseExpired") }
     }
+    @Published var showInMenuBar: Bool {
+        didSet { UserDefaults.standard.set(showInMenuBar, forKey: "showInMenuBar") }
+    }
+    @Published var quickCopyShortcut: Bool {
+        didSet {
+            UserDefaults.standard.set(quickCopyShortcut, forKey: "quickCopyShortcut")
+            GlobalHotKey.shared.setEnabled(quickCopyShortcut)
+        }
+    }
     @Published var autoLockMinutes: Int {
         didSet { UserDefaults.standard.set(autoLockMinutes, forKey: "autoLockMinutes") }
     }
@@ -90,6 +99,8 @@ final class VaultStore: ObservableObject {
     init(approver: (any Approving)? = nil, agentConfig: AccessController.Config = .init()) {
         let saved = UserDefaults.standard.object(forKey: "autoLockMinutes") as? Int
         autoLockMinutes = saved ?? 5
+        showInMenuBar = UserDefaults.standard.object(forKey: "showInMenuBar") as? Bool ?? true
+        quickCopyShortcut = UserDefaults.standard.object(forKey: "quickCopyShortcut") as? Bool ?? true
         agentRefuseExpired = UserDefaults.standard.object(forKey: "agentRefuseExpired") as? Bool ?? true
         keyHistoryDays = UserDefaults.standard.object(forKey: "keyHistoryDays") as? Int ?? 30
         expiryWarnDays = UserDefaults.standard.object(forKey: "expiryWarnDays") as? Int ?? 14

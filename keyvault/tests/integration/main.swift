@@ -281,6 +281,19 @@ func runAll() async {
         _ = await holding
     }
 
+    // --- Quick copy search
+    do {
+        func mk(_ n: String, fav: Bool = false, service: String = "") -> APIKeyEntry {
+            var e = APIKeyEntry(name: n, service: service, secret: "s", notes: ""); e.favorite = fav; return e
+        }
+        let list = [mk("Stripe"), mk("OpenAI", service: "api.openai.com"), mk("Sentry"), mk("Personal Stripe", fav: true)]
+        check(QuickCopy.results(list, query: "").map(\.name) == ["Personal Stripe", "OpenAI", "Sentry", "Stripe"], "quick copy: empty search shows favourites first, then A to Z")
+        check(QuickCopy.results(list, query: "str").map(\.name) == ["Stripe", "Personal Stripe"], "quick copy: names that start with the search come first")
+        check(QuickCopy.results(list, query: "openai.com").map(\.name) == ["OpenAI"], "quick copy: matches the service too")
+        let lots = (0..<30).map { mk("Key \($0)") }
+        check(QuickCopy.results(lots, query: "key").count == QuickCopy.maxResults, "quick copy: at most \(QuickCopy.maxResults) results")
+    }
+
     // --- Key history
     do {
         let t0 = Date()
