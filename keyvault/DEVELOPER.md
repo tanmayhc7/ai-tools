@@ -313,6 +313,17 @@ Two ideas worth knowing:
 - **Epoch.** Every lock bumps a counter. A request remembers the epoch it started in, and if the counter has moved by the time you click Allow, nothing is released. Even an already-clicked Allow can't leak a key from a vault that has since locked.
 - **One reply for three situations.** A refusal, an unknown name and an ambiguous name all answer `denied`, so a program can't probe which keys exist.
 
+### Per-key rules
+
+Two rules are checked **before** any existing access window and before any dialog:
+
+| Rule | Set where | What happens |
+|---|---|---|
+| **Never** | Edit a key → **Scripts and agents: Never** (stored as `agentAccess: "never"`) | Refused at once, and any open access window for that key is closed |
+| **Expired** | Agent Access → **Refuse expired keys without asking** (on by default) | A key past its expiry date is refused at once |
+
+`StoreHost` turns each key's settings into a `HostRule` (`.ask`, `.never`, `.expired`), so `AccessController` still knows nothing about the vault. The program gets the same `denied` reply as for a key that doesn't exist, so it can't find out which keys exist or how they are set. You see the real reason in the activity log: "Refused (key set to never)" or "Refused (key expired)".
+
 ### The socket (`AgentServer`)
 
 - A Unix socket file, `agent.sock`, in the vault folder. File mode `0600` inside a `0700` folder, set up before it is ever reachable.
@@ -331,8 +342,8 @@ Two ideas worth knowing:
 | Suite | Count | What it covers |
 |---|---|---|
 | `tests/main.swift` | 25 | encryption, tampering, wrong passwords, password policy |
-| `tests/agent/main.swift` | 123 | message parsing, process inspection, every rule, and attacks on real sockets: garbage, floods, a client that vanishes, planted sockets, a wrong-user caller |
-| `tests/integration/main.swift` | 71 | the **real** app model running in a throwaway home folder, with a stand-in for the approval window |
+| `tests/agent/main.swift` | 130 | message parsing, process inspection, every rule, and attacks on real sockets: garbage, floods, a client that vanishes, planted sockets, a wrong-user caller |
+| `tests/integration/main.swift` | 75 | the **real** app model running in a throwaway home folder, with a stand-in for the approval window |
 | `agent/tests/test_client.py` | 16 | the Python client, including refusing unsafe sockets |
 
 Run one yourself:

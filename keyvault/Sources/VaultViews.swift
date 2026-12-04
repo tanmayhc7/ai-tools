@@ -408,6 +408,12 @@ struct EntryDetailView: View {
                             Text("Modified").foregroundStyle(.secondary)
                             Text(entry.updatedAt.formatted(date: .abbreviated, time: .shortened))
                         }
+                        if entry.agentNever {
+                            GridRow {
+                                Text("Scripts and agents").foregroundStyle(.secondary)
+                                Label("Never", systemImage: "hand.raised.fill").foregroundStyle(.orange)
+                            }
+                        }
                         if let exp = entry.expiresAt {
                             let st = entry.expiryStatus(warnDays: store.expiryWarnDays)
                             GridRow {
@@ -473,6 +479,7 @@ struct EntryEditor: View {
     @Local private var secret: String
     @Local private var notes: String
     @Local private var showSecret = false
+    @Local private var agentNever: Bool
     @Local private var environment: KeyEnvironment?
     @Local private var tagText: String
     @Local private var hasExpiry: Bool
@@ -488,6 +495,7 @@ struct EntryEditor: View {
         _service = Local(wrappedValue: existing?.service ?? "")
         _secret = Local(wrappedValue: existing?.secret ?? "")
         _notes = Local(wrappedValue: existing?.notes ?? "")
+        _agentNever = Local(wrappedValue: existing?.agentNever ?? false)
         _environment = Local(wrappedValue: existing?.env)
         _tagText = Local(wrappedValue: existing?.tagList.joined(separator: ", ") ?? "")
         _hasExpiry = Local(wrappedValue: existing?.expiresAt != nil)
@@ -544,6 +552,10 @@ struct EntryEditor: View {
                         }.font(.callout)
                     }
                 }
+                Picker("Scripts and agents", selection: $agentNever) {
+                    Text("Ask each time").tag(false)
+                    Text("Never").tag(true)
+                }
                 TextField("Notes", text: $notes, prompt: Text("Optional"), axis: .vertical)
                     .lineLimit(3...6)
             }
@@ -573,6 +585,7 @@ struct EntryEditor: View {
         entry.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         // Only set the new fields when they hold something, so an untouched old key stays byte-identical.
         if environment != entry.env { entry.env = environment }
+        if agentNever != entry.agentNever { entry.agentNever = agentNever }
         let parsed = KeyTags.parse(tagText)
         if parsed != entry.tagList { entry.tags = parsed.isEmpty ? nil : parsed }
         if offersExpiry { entry.expiresAt = hasExpiry ? Calendar.current.startOfDay(for: expiry) : nil }

@@ -18,7 +18,7 @@ let home = "/tmp/kvh-\(UInt32.random(in: 0...999_999))"
 try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
 setenv("HOME", home, 1); setenv("CFFIXED_USER_HOME", home, 1)
 let defaults = UserDefaults.standard
-for k in ["agentAccessEnabled", "failedUnlocks", "unlockBlockedUntil", "autoLockMinutes"] { defaults.removeObject(forKey: k) }
+for k in ["agentAccessEnabled", "failedUnlocks", "unlockBlockedUntil", "autoLockMinutes", "agentRefuseExpired", "keyHistoryDays", "expiryWarnDays", "expiryNotifications"] { defaults.removeObject(forKey: k) }
 
 var failures = 0
 func check(_ ok: Bool, _ name: String, detail: @autoclosure () -> String = "") {
@@ -176,6 +176,30 @@ func runAll() async {
     let vaultAfter = try! Data(contentsOf: URL(fileURLWithPath: vaultPath))
     check(vaultAfter == vaultBefore, "integrity: requests, grants and locking never rewrite the vault file")
 
+    // --- Per-key rules, end to end through the real app model
+    do {
+        guard var stripe = store.entries.first(where: { $0.name == "Stripe" }) else { check(false, "rules: setup"); return }
+        let asked = approver.asked.count
+        stripe.agentNever = true
+        try! store.update(stripe)
+        let never = await askPython("Stripe", socket: socket)
+        check(never.hasPrefix("ERR:KeyVaultDenied") && approver.asked.count == asked, "rules: a key set to Never is refused with no dialog", detail: never)
+        stripe.agentNever = false
+        stripe.expiresAt = Calendar.current.date(byAdding: .day, value: -2, to: Date())
+        try! store.update(stripe)
+        let expired = await askPython("Stripe", socket: socket)
+        check(expired.hasPrefix("ERR:KeyVaultDenied") && approver.asked.count == asked, "rules: an expired key is refused with no dialog", detail: expired)
+        store.agentRefuseExpired = false
+        approver.decision = .allowOnce
+        let allowed = await askPython("Stripe", socket: socket)
+        check(allowed == "KEY:stripe-INTEG-secret-0002" && approver.asked.count == asked + 1, "rules: with that setting off, an expired key goes back to asking", detail: allowed)
+        store.agentRefuseExpired = true
+        stripe.expiresAt = nil
+        try! store.update(stripe)
+        await agent.refresh()
+        check(agent.log.contains { $0.outcome == .refusedByRule } && agent.log.contains { $0.outcome == .refusedExpired }, "rules: both refusals show in the activity log")
+    }
+
     // --- Log
     await agent.refresh()
     check(agent.log.count >= 8 && !String(describing: agent.log).contains("INTEG"), "log: records activity and never contains a key (\(agent.log.count) entries)")
@@ -253,7 +277,7 @@ func runAll() async {
         approver.decision = .allow(seconds: 600)
         async let holding = askPython("OpenAI – prod", reason: "agentp", socket: socket, hold: 3)
         for _ in 0..<40 { await agent.refresh(); if !agent.grants.isEmpty { break }; try? await Task.sleep(for: .milliseconds(100)) }
-        render(AgentAccessView(scrolls: false).environmentObject(agent), "panel.png")
+        render(AgentAccessView(scrolls: false).environmentObject(agent).environmentObject(store), "panel.png")
         _ = await holding
     }
 

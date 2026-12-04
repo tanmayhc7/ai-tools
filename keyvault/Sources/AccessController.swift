@@ -12,9 +12,17 @@ enum Decision: Sendable, Equatable {
     case cancelled
 }
 
+/// A per-key rule set by the user. Checked before any dialog and before any existing grant.
+enum HostRule: Sendable, Equatable {
+    case ask        // the default: show the approval window
+    case never      // "Never give to programs"
+    case expired    // past its expiry date, and expired keys are refused
+}
+
 struct HostEntry: Sendable, Equatable {
     let id: UUID
     let name: String
+    var rule: HostRule = .ask
 }
 
 struct ApprovalRequest: Sendable {
@@ -55,6 +63,8 @@ struct AccessLogEntry: Identifiable, Sendable, Equatable {
     enum Outcome: String, Sendable {
         case allowedOnce, allowedWindow, allowedByGrant
         case denied, unknownKey, timedOut, cancelled
+        /// Refused by a per-key rule, without asking.
+        case refusedByRule, refusedExpired
         case blocked, rateLimited, locked, badRequest, abandoned
         /// Every request paused after many refusals in a short time (defends against dialog fatigue).
         case paused
@@ -192,6 +202,21 @@ actor AccessController {
             return fail(.denied, matches.isEmpty ? .unknownKey : .denied)
         }
 
+        // Per-key rules come before grants and dialogs. The reply is the same "denied" as an
+        // unknown key, so a program can't learn which keys exist or how they're configured.
+        switch entry.rule {
+        case .never:
+            registerFailure(identity)
+            revokeGrants(for: entry.id)
+            return fail(.denied, .refusedByRule)
+        case .expired:
+            registerFailure(identity)
+            revokeGrants(for: entry.id)
+            return fail(.denied, .refusedExpired)
+        case .ask:
+            break
+        }
+
         /// Hands over the key if everything still holds. `delivered` is true only when the key was sent.
         func deliver(_ outcome: AccessLogEntry.Outcome) async -> (data: Data?, delivered: Bool) {
             guard epoch == activeEpoch else { return (fail(.locked, .cancelled), false) }
@@ -263,6 +288,12 @@ actor AccessController {
             $0.entryID == entryID && $0.pid == requester.pid
                 && $0.startTime == requester.startTime && $0.expires > now
         }
+    }
+
+    private func revokeGrants(for entryID: UUID) {
+        let before = grants.count
+        grants.removeAll { $0.entryID == entryID }
+        if grants.count != before { changed() }
     }
 
     private func pruneGrants() {

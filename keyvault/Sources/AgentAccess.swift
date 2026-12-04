@@ -139,7 +139,12 @@ final class StoreHost: AgentHost, @unchecked Sendable {
     func entries() async -> [HostEntry] {
         await MainActor.run {
             guard let store, store.phase == .unlocked else { return [] }
-            return store.entries.map { HostEntry(id: $0.id, name: $0.name) }
+            return store.entries.map { e in
+                var rule = HostRule.ask
+                if e.agentNever { rule = .never }
+                else if store.agentRefuseExpired, case .expired = e.expiryStatus(warnDays: 0) { rule = .expired }
+                return HostEntry(id: e.id, name: e.name, rule: rule)
+            }
         }
     }
 

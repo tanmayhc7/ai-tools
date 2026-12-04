@@ -13,7 +13,7 @@
 <!-- badges -->
 <p align="center">
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-0A84FF?style=flat-square&logo=apple&logoColor=white">
-  <img alt="235 automated tests" src="https://img.shields.io/badge/automated%20tests-235-2EA043?style=flat-square">
+  <img alt="246 automated tests" src="https://img.shields.io/badge/automated%20tests-246-2EA043?style=flat-square">
   <img alt="Network code: none" src="https://img.shields.io/badge/network%20code-none-D29922?style=flat-square">
   <img alt="agent access: off by default" src="https://img.shields.io/badge/agent%20access-off%20by%20default-4F46E5?style=flat-square">
 </p>
@@ -139,6 +139,7 @@ On first launch, choose a **master password**. The app enforces:
 | Change master password | ⚙️ → **Change Master Password…** |
 | Back up to another drive | ⚙️ → **Export Encrypted Backup…** |
 | Let scripts and agents request keys | ⚙️ → **Agent Access…** (off by default) |
+| Keep one key away from scripts and agents | Edit the key → **Scripts and agents: Never** |
 
 ### Where your data lives
 
@@ -367,7 +368,7 @@ keyvault/
 └── assets/logo.png
 ```
 
-`./build.sh` runs all 235 tests before building. None of them touch your real vault.
+`./build.sh` runs all 246 tests before building. None of them touch your real vault.
 
 ---
 

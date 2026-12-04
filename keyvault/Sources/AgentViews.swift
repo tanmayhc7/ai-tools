@@ -5,6 +5,7 @@ import AppKit
 
 struct AgentAccessView: View {
     @EnvironmentObject private var agent: AgentAccess
+    @EnvironmentObject private var store: VaultStore
     @Environment(\.dismiss) private var dismiss
     /// False only when rendering a picture of the panel (offscreen rendering can't draw scroll views).
     var scrolls = true
@@ -67,6 +68,10 @@ struct AgentAccessView: View {
                 .controlSize(.small)
                 Text("Python: `from keyvault_client import get_key` then `get_key(\"Key name\")`. The key stays in that program's memory until it exits, so only approve programs you trust.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Toggle("Refuse expired keys without asking", isOn: $store.agentRefuseExpired)
+                    .font(.callout)
+                Text("To keep a key away from programs entirely, edit it and choose Never under “Scripts and agents”.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -134,6 +139,8 @@ struct AgentAccessView: View {
         case .allowedByGrant: return "Allowed (active access)"
         case .denied: return "Denied"
         case .unknownKey: return "No such key"
+        case .refusedByRule: return "Refused (key set to never)"
+        case .refusedExpired: return "Refused (key expired)"
         case .timedOut: return "No answer"
         case .cancelled: return "Cancelled (vault locked)"
         case .blocked: return "Blocked (too many refusals)"
@@ -146,10 +153,10 @@ struct AgentAccessView: View {
     }
 
     private func icon(_ o: AccessLogEntry.Outcome) -> String {
-        o.delivered ? "checkmark.circle.fill" : (o == .denied || o == .unknownKey || o == .blocked || o == .paused ? "xmark.octagon.fill" : "minus.circle.fill")
+        o.delivered ? "checkmark.circle.fill" : (o == .denied || o == .unknownKey || o == .blocked || o == .paused || o == .refusedByRule || o == .refusedExpired ? "xmark.octagon.fill" : "minus.circle.fill")
     }
 
     private func color(_ o: AccessLogEntry.Outcome) -> Color {
-        o.delivered ? .green : (o == .denied || o == .unknownKey || o == .blocked || o == .badRequest ? .red : .secondary)
+        o.delivered ? .green : (o == .denied || o == .unknownKey || o == .blocked || o == .badRequest || o == .refusedByRule || o == .refusedExpired ? .red : .secondary)
     }
 }

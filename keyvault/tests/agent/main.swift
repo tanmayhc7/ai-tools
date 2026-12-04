@@ -274,6 +274,38 @@ do {
     check(host.approveCalls == 2, "revoke: single grant can be revoked from the panel")
 }
 
+// MARK: - Controller: per-key rules
+
+do {
+    let host = FakeHost(); host.entriesList[0].rule = .never
+    let c = makeController(host)
+    let r = await c.handle(request(), from: selfRequester, peerStillValid: always)
+    check(errorCode(r) == "denied" && host.approveCalls == 0 && host.secretCalls == 0, "rule never: refused without a dialog, key never read")
+    check((await c.snapshot()).log.last?.outcome == .refusedByRule, "rule never: logged as refused by rule")
+    let unknown = await c.handle(request("Nope"), from: fakeRequester(9), peerStillValid: always)
+    check(r == unknown, "rule never: the reply is identical to an unknown key, so it can't be probed")
+}
+do {
+    let host = FakeHost(); host.entriesList[0].rule = .expired
+    let c = makeController(host)
+    let r = await c.handle(request(), from: selfRequester, peerStillValid: always)
+    let lastOutcome = await c.snapshot().log.last?.outcome
+    check(errorCode(r) == "denied" && host.approveCalls == 0 && lastOutcome == .refusedExpired, "rule expired: refused without a dialog and logged")
+}
+do {
+    let host = FakeHost(); host.defaultDecision = .allow(seconds: 600)
+    let c = makeController(host)
+    _ = await c.handle(request(), from: selfRequester, peerStillValid: always)
+    check((await c.snapshot()).grants.count == 1, "rule never: (setup) an access window is open")
+    host.entriesList[0].rule = .never
+    let r = await c.handle(request(), from: selfRequester, peerStillValid: always)
+    let grantsLeft = await c.snapshot().grants.count
+    check(errorCode(r) == "denied" && grantsLeft == 0, "rule never: beats an open access window, and closes it")
+    host.entriesList[0].rule = .ask
+    _ = await c.handle(request(), from: selfRequester, peerStillValid: always)
+    check(host.approveCalls == 2, "rule never: switching back to ask shows the dialog again")
+}
+
 // MARK: - Controller: refusals, throttling, enumeration
 
 do {
