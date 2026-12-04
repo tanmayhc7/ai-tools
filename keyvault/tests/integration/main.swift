@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import AppKit
 import SwiftUI
 
@@ -254,6 +255,28 @@ func runAll() async {
         for _ in 0..<40 { await agent.refresh(); if !agent.grants.isEmpty { break }; try? await Task.sleep(for: .milliseconds(100)) }
         render(AgentAccessView(scrolls: false).environmentObject(agent), "panel.png")
         _ = await holding
+    }
+
+    // --- Touch ID sealing (a software key stands in for the Secure Enclave)
+    do {
+        let device = P256.KeyAgreement.PrivateKey()
+        let vaultKey = SymmetricKey(size: .bits256)
+        let salt = Data((0..<16).map { _ in UInt8.random(in: 0...255) })
+        let now = Date()
+        let e = try! TouchIDUnlock.seal(vaultKey: vaultKey, vaultSalt: salt, to: device, enclaveBlob: Data([1]), now: now, boot: 1000)
+        let back = try? TouchIDUnlock.open(e, with: device)
+        check(back.map { $0.withUnsafeBytes { Data($0) } } == vaultKey.withUnsafeBytes { Data($0) }, "touch id: the sealed vault key comes back with the right device key")
+        check((try? TouchIDUnlock.open(e, with: P256.KeyAgreement.PrivateKey())) == nil, "touch id: another device key can't open it")
+        var tampered = e; tampered.sealedKey[tampered.sealedKey.count - 1] ^= 1
+        check((try? TouchIDUnlock.open(tampered, with: device)) == nil, "touch id: a tampered file is refused")
+        var resalted = e; resalted.vaultSalt = Data(repeating: 7, count: 16)
+        check((try? TouchIDUnlock.open(resalted, with: device)) == nil, "touch id: the seal is bound to its vault")
+        check(!String(decoding: try! JSONEncoder().encode(e), as: UTF8.self).contains(vaultKey.withUnsafeBytes { Data($0) }.base64EncodedString()), "touch id: the raw key is never in the saved file")
+        check(TouchIDUnlock.passwordReason(e, currentSalt: salt, now: now.addingTimeInterval(3600), boot: 1000) == nil, "touch id: usable within the week, same boot")
+        check(TouchIDUnlock.passwordReason(e, currentSalt: Data(repeating: 1, count: 16), now: now, boot: 1000) != nil, "touch id: password needed after the password or vault changed")
+        check(TouchIDUnlock.passwordReason(e, currentSalt: salt, now: now, boot: 2000) != nil, "touch id: password needed after a restart")
+        check(TouchIDUnlock.passwordReason(e, currentSalt: salt, now: now.addingTimeInterval(8 * 86400), boot: 1000) != nil, "touch id: password needed after a week")
+        check(TouchIDUnlock.passwordReason(e, currentSalt: salt, now: now.addingTimeInterval(-86400), boot: 1000) != nil, "touch id: a clock set backwards doesn't extend it")
     }
 
     // --- Key expiry

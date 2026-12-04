@@ -89,6 +89,7 @@ flowchart TB
 | `AgentAccess.swift` | The on/off switch, and the link between the handoff and the real vault | how it is wired up |
 | `ApprovalPresenter.swift` | The Allow or Deny window | what you click |
 | `AgentViews.swift` | The Agent Access panel (switch, active access, activity log) | the settings panel |
+| `TouchIDUnlock.swift` | Unlocking with a fingerprint: the vault key sealed to a Secure Enclave key | Touch ID |
 | `KeyExpiry.swift` | Optional expiry dates: the status of each key, and the generic reminders macOS shows | expiry warnings |
 | `Foreground.swift`, `Logo.swift`, `Local.swift` | Small helpers. `Local` stands in for a SwiftUI feature that needs full Xcode | little things |
 
@@ -166,6 +167,25 @@ KeyVault keeps the 10 newest encrypted backups. Changing the master password del
 The vault locks when you press Lock, when you are idle (`autoLockMinutes`; a 10-second timer checks), when the Mac sleeps, when the screen locks, when the user session switches, and on quit. Locking sets the key to nothing and empties the entries. A counter, `lockGeneration`, makes sure an unlock that was still working when you locked is thrown away.
 
 Wrong passwords: after 3 in a row the app refuses attempts for 5 seconds, then 10, 20, and so on up to 5 minutes. The counters are saved so quitting doesn't reset them.
+
+### Touch ID unlock (`TouchIDUnlock.swift`)
+
+The master password is what decrypts the vault, so a fingerprint on its own can't. Instead, after you type the password, KeyVault **seals the vault key to a key that lives inside the Mac's Secure Enclave** (the security chip):
+
+```mermaid
+flowchart LR
+    P["You type the password"] --> K["Vault key in memory"]
+    K --> S["Seal it to the Secure Enclave key<br/>(ECDH P-256, then AES-GCM)"]
+    S --> F[("touchid.json<br/>sealed key, useless on its own")]
+    F --> T["Next time: fingerprint"] --> E["Secure Enclave unseals"] --> U["Vault opens"]
+```
+
+- The Secure Enclave key never leaves the chip, and it only works after a fingerprint that is enrolled **now**. Adding or removing a fingerprint in System Settings breaks it on purpose, and KeyVault then asks for the password.
+- `touchid.json` is useless on another Mac, or to someone who copies it without your finger.
+- The seal is tied to the vault file's salt. A new password, a restored backup or a work-factor upgrade invalidates it; after a password change KeyVault re-seals straight away.
+- The password is still required **after a restart** and **every 7 days**, so you don't forget it.
+- Touch ID failures are counted by macOS, not by KeyVault's lockout.
+- Tests use an ordinary software key in place of the chip (`TouchIDKeyAgreement`), so the sealing, tamper and expiry rules are all tested; the real fingerprint prompt can only be checked by hand.
 
 ### Expiry dates (`KeyExpiry.swift`)
 
@@ -294,7 +314,7 @@ Two ideas worth knowing:
 |---|---|---|
 | `tests/main.swift` | 25 | encryption, tampering, wrong passwords, password policy |
 | `tests/agent/main.swift` | 123 | message parsing, process inspection, every rule, and attacks on real sockets: garbage, floods, a client that vanishes, planted sockets, a wrong-user caller |
-| `tests/integration/main.swift` | 38 | the **real** app model running in a throwaway home folder, with a stand-in for the approval window |
+| `tests/integration/main.swift` | 48 | the **real** app model running in a throwaway home folder, with a stand-in for the approval window |
 | `agent/tests/test_client.py` | 16 | the Python client, including refusing unsafe sockets |
 
 Run one yourself:

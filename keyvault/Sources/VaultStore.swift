@@ -27,6 +27,7 @@ final class VaultStore: ObservableObject {
     @Published private(set) var unlockBlockedUntil: Date?
     /// Set while a program is waiting for the vault to be unlocked, so the lock screen can say why.
     @Published var unlockRequestNote: String?
+    @Published private(set) var touchIDEnabled = FileManager.default.fileExists(atPath: TouchIDUnlock.fileURL.path)
     /// Called whenever the vault locks, so agent grants are revoked at the same moment.
     var onLock: (() -> Void)?
     private(set) var agent: AgentAccess!
@@ -129,21 +130,63 @@ final class VaultStore: ObservableObject {
             throw VaultError.wrongPassword
         }
         guard generation == lockGeneration else { return }   // locked while we were deriving
-        let contents: VaultContents
-        do { contents = try Self.decoder.decode(VaultContents.self, from: result.1) }
-        catch { throw VaultError.corrupted }
-
+        try finishUnlock(key: result.0, plaintext: result.1, salt: fileSalt, iterations: file.iterations)
         failedUnlocks = 0
         setBlockedUntil(nil)
-        key = result.0; salt = fileSalt; iterations = file.iterations
+        if touchIDEnabled { refreshTouchID(passwordTyped: true) }
+        if file.iterations < VaultCrypto.upgradeThreshold {
+            Task { try? await upgradeKDF(password: password) }
+        }
+    }
+
+    private func finishUnlock(key k: SymmetricKey, plaintext: Data, salt fileSalt: Data, iterations iters: UInt32) throws {
+        let contents: VaultContents
+        do { contents = try Self.decoder.decode(VaultContents.self, from: plaintext) }
+        catch { throw VaultError.corrupted }
+        key = k; salt = fileSalt; iterations = iters
         entries = contents.entries
         lastActivity = Date()
         phase = .unlocked
         unlockRequestNote = nil
         rescheduleExpiryAlerts()
-        if file.iterations < VaultCrypto.upgradeThreshold {
-            Task { try? await upgradeKDF(password: password) }
-        }
+    }
+
+    // MARK: Touch ID
+
+    /// Why Touch ID can't be used right now (nil if it can, or if it is off).
+    var touchIDBlockedReason: String? {
+        guard touchIDEnabled, let e = TouchIDUnlock.load() else { return nil }
+        guard let file = try? readVaultFile(), let fileSalt = try? VaultCrypto.salt(of: file) else { return nil }
+        return TouchIDUnlock.passwordReason(e, currentSalt: fileSalt)
+    }
+
+    func unlockWithTouchID() async throws {
+        guard let e = TouchIDUnlock.load() else { touchIDEnabled = false; throw TouchIDError.notEnrolled }
+        let file = try readVaultFile()
+        let fileSalt = try VaultCrypto.salt(of: file)
+        if let why = TouchIDUnlock.passwordReason(e, currentSalt: fileSalt) { throw TouchIDError.needsPassword(why) }
+        let generation = lockGeneration
+        let k: SymmetricKey
+        do { k = try await TouchIDUnlock.unlockWithFingerprint(e) }
+        catch TouchIDError.needsPassword(let why) { touchIDEnabled = false; throw TouchIDError.needsPassword(why) }
+        guard generation == lockGeneration else { return }
+        let plaintext: Data
+        do { plaintext = try VaultCrypto.open(file, key: k) } catch { throw TouchIDError.failed }
+        try finishUnlock(key: k, plaintext: plaintext, salt: fileSalt, iterations: file.iterations)
+    }
+
+    func setTouchID(_ on: Bool) throws {
+        if !on { TouchIDUnlock.remove(); touchIDEnabled = false; return }
+        guard let key, phase == .unlocked else { throw VaultError.locked }
+        try TouchIDUnlock.enroll(vaultKey: key, vaultSalt: salt, refreshPasswordTime: true)
+        touchIDEnabled = true
+    }
+
+    /// Re-seals the current key, e.g. after the password or work factor changed.
+    private func refreshTouchID(passwordTyped: Bool) {
+        guard let key else { return }
+        do { try TouchIDUnlock.enroll(vaultKey: key, vaultSalt: salt, refreshPasswordTime: passwordTyped) }
+        catch { TouchIDUnlock.remove(); touchIDEnabled = false }
     }
 
     /// Vaults made with a weaker work factor are silently re-encrypted with a calibrated one
@@ -154,6 +197,7 @@ final class VaultStore: ObservableObject {
         guard generation == lockGeneration, phase == .unlocked else { return }
         try write(entries: entries, key: newKey, salt: newSalt, iterations: iters)
         key = newKey; salt = newSalt; iterations = iters
+        if touchIDEnabled { refreshTouchID(passwordTyped: true) }
         // Older backups are cheaper to attack; keep only one made with the new settings.
         try? FileManager.default.removeItem(at: Self.backupsURL)
         try? backupCurrentFile()
@@ -185,6 +229,7 @@ final class VaultStore: ObservableObject {
         // Write first; only switch the in-memory key once the new file is safely on disk.
         try write(entries: entries, key: newKey, salt: newSalt, iterations: iters)
         key = newKey; salt = newSalt; iterations = iters
+        if touchIDEnabled { refreshTouchID(passwordTyped: true) }
         // Old backups still open with the old password — replace them with one under the new password.
         try? FileManager.default.removeItem(at: Self.backupsURL)
         try? backupCurrentFile()
@@ -356,7 +401,7 @@ final class VaultStore: ObservableObject {
     }
 
     /// A planted multi-gigabyte "vault" must not exhaust memory.
-    private static func readCapped(_ url: URL) throws -> Data {
+    nonisolated static func readCapped(_ url: URL) throws -> Data {
         let size = (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
         guard size <= 32 * 1024 * 1024 else { throw VaultError.corrupted }
         return try Data(contentsOf: url)
