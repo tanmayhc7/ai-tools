@@ -12,6 +12,9 @@ struct APIKeyEntry: Codable, Identifiable, Hashable {
     var updatedAt = Date()
     /// Optional. Keys saved before this field existed simply have none, and are never rewritten for it.
     var expiresAt: Date? = nil
+    var tags: [String]? = nil
+    var environment: String? = nil
+    var isFavorite: Bool? = nil
 }
 
 private struct VaultContents: Codable {
@@ -270,6 +273,13 @@ final class VaultStore: ObservableObject {
         var e = entry
         e.updatedAt = Date()
         list[i] = e
+        try commit(list)
+    }
+
+    func setFavorite(_ id: APIKeyEntry.ID, _ on: Bool) throws {
+        var list = entries
+        guard let i = list.firstIndex(where: { $0.id == id }) else { return }
+        list[i].favorite = on          // not an edit of the key, so "Modified" is left alone
         try commit(list)
     }
 
