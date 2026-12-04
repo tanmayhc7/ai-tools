@@ -452,6 +452,61 @@ func runAll() async {
         check(old != nil && old?.expiresAt == nil && old?.expiryStatus(warnDays: 14) == ExpiryStatus.none, "expiry: a key saved before this feature decodes with no expiry")
     }
 
+    // --- Bug-hunt fixes (4 Dec 2026)
+    do {
+        if store.phase != .unlocked { try? await store.unlock(password: password) }
+        // 1. Names stay unique (agent matching: case and accents ignored).
+        let base = store.entries.count
+        var threw = false
+        do { try store.add(APIKeyEntry(name: "stripe", service: "", secret: "other-value-12345", notes: "")) } catch is VaultStore.NameTakenError { threw = true } catch {}
+        check(threw && store.entries.count == base, "names: a second key called 'stripe' is refused")
+        threw = false
+        do { try store.add(contentsOf: [APIKeyEntry(name: "Dup1", service: "", secret: "a", notes: ""), APIKeyEntry(name: "DUP1", service: "", secret: "b", notes: "")]) } catch is VaultStore.NameTakenError { threw = true } catch {}
+        check(threw && store.entries.count == base, "names: a batch using one name twice is refused whole")
+        if let stripe = store.entry(named: "STRIPE") {
+            var renamed = store.entries.first { $0.id != stripe.id }!
+            let before = renamed.name
+            renamed.name = "Stripe"
+            threw = false
+            do { try store.update(renamed) } catch is VaultStore.NameTakenError { threw = true } catch {}
+            check(threw && store.entries.first { $0.id == renamed.id }?.name == before, "names: renaming onto another key's name is refused")
+            var same = stripe; same.notes = "edited"
+            check((try? store.update(same)) != nil, "names: editing a key without renaming it still works")
+            // Re-importing a rotated .env value replaces the saved key and keeps the old value.
+            let oldSecret = stripe.secret
+            try? store.importKeys(adding: [APIKeyEntry(name: "ImportedNew", service: "", secret: "imp-new-0001", notes: "")],
+                                  replacing: [(stripe.id, "stripe-ROTATED-0003")])
+            let now = store.entries.first { $0.id == stripe.id }
+            check(now?.secret == "stripe-ROTATED-0003" && (now?.history ?? []).contains { $0.secret == oldSecret }
+                  && store.entries.filter { AgentProtocol.names($0.name, match: "Stripe") }.count == 1
+                  && store.entry(named: "ImportedNew") != nil,
+                  "import: a line whose name is saved replaces that key (old value in history), no duplicate")
+            if let restored = now { var r = restored; r.secret = oldSecret; try? store.update(r) }
+            if let n = store.entry(named: "ImportedNew") { try? store.delete(id: n.id) }
+        } else { check(false, "names: Stripe fixture missing") }
+
+        // 2. Escaped quotes in .env values.
+        check(EnvFile.parseLine(#"DB_PASSWORD="pa\"ss-word-123""#)?.value == #"pa"ss-word-123"#, ".env: escaped quote inside double quotes")
+        check(EnvFile.parseLine(#"A="x\\y""#)?.value == #"x\y"#, ".env: escaped backslash")
+        check(EnvFile.parseLine(#"A="line1\nline2""#)?.value == "line1\nline2", ".env: \\n becomes a newline")
+        check(EnvFile.parseLine(#"A='pa\"ss'"#)?.value == #"pa\"ss"#, ".env: single quotes stay literal")
+        check(EnvFile.parseLine(#"A="unterminated\""#) == nil, ".env: an unterminated value is skipped, not guessed")
+        check(EnvFile.parseLine(#"A="v" # comment"#)?.value == "v", ".env: text after the closing quote is ignored")
+
+        // 3. Expiry is a calendar date.
+        var india = Calendar(identifier: .gregorian); india.timeZone = TimeZone(identifier: "Asia/Kolkata")!
+        var la = Calendar(identifier: .gregorian); la.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let picked = india.date(from: DateComponents(year: 2030, month: 12, day: 25, hour: 0))!
+        let stored = ExpiryDate.stored(fromPicked: picked, calendar: india)
+        let shown = la.dateComponents([.month, .day], from: ExpiryDate.localStart(of: stored, calendar: la))
+        check(shown.month == 12 && shown.day == 25, "expiry: 25 Dec picked in India is still 25 Dec in California", detail: "\(shown)")
+        var e = APIKeyEntry(name: "tz", service: "", secret: "s", notes: ""); e.expiresAt = stored
+        let laNow = la.date(from: DateComponents(year: 2030, month: 12, day: 24, hour: 10))!
+        check(e.expiryStatus(now: laNow, warnDays: 7, calendar: la) == .soon(daysLeft: 1), "expiry: on 24 Dec in California one day is left")
+        let legacyMidnight = india.startOfDay(for: picked)
+        check(ExpiryDate.day(of: legacyMidnight, calendar: india).day == 25, "expiry: dates saved by the older version still read the same in their zone")
+    }
+
     agent.setEnabled(false)
     try? FileManager.default.removeItem(atPath: home)
     try? FileManager.default.removeItem(at: work)

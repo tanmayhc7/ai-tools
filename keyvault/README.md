@@ -13,7 +13,7 @@
 <!-- badges -->
 <p align="center">
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-0A84FF?style=flat-square&logo=apple&logoColor=white">
-  <img alt="270 automated tests" src="https://img.shields.io/badge/automated%20tests-270-2EA043?style=flat-square">
+  <img alt="284 automated tests" src="https://img.shields.io/badge/automated%20tests-284-2EA043?style=flat-square">
   <img alt="Network code: none" src="https://img.shields.io/badge/network%20code-none-D29922?style=flat-square">
   <img alt="agent access: off by default" src="https://img.shields.io/badge/agent%20access-off%20by%20default-4F46E5?style=flat-square">
 </p>
@@ -364,13 +364,13 @@ keyvault/
 │   └── tests/test_client.py     16 client tests
 ├── tests/
 │   ├── main.swift               25 crypto and password-policy tests
-│   ├── agent/main.swift         123 agent-access tests (real sockets, real processes)
-│   └── integration/main.swift   30 tests of the real app model in a throwaway home folder
+│   ├── agent/main.swift         130 agent-access tests (real sockets, real processes)
+│   └── integration/main.swift   113 tests of the real app model in a throwaway home folder
 ├── tools/make_icon.swift        Draws the app icon
 └── assets/logo.png
 ```
 
-`./build.sh` runs all 270 tests before building. None of them touch your real vault.
+`./build.sh` runs all 284 tests before building. None of them touch your real vault.
 
 ---
 

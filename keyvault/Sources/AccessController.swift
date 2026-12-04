@@ -65,6 +65,8 @@ struct AccessLogEntry: Identifiable, Sendable, Equatable {
         case denied, unknownKey, timedOut, cancelled
         /// Refused by a per-key rule, without asking.
         case refusedByRule, refusedExpired
+        /// More than one key has the requested name, so none is given out.
+        case ambiguous
         case blocked, rateLimited, locked, badRequest, abandoned
         /// Every request paused after many refusals in a short time (defends against dialog fatigue).
         case paused
@@ -199,7 +201,7 @@ actor AccessController {
         let matches = await host.entries().filter { AgentProtocol.names($0.name, match: request.key) }
         guard matches.count == 1, let entry = matches.first else {
             registerFailure(identity)
-            return fail(.denied, matches.isEmpty ? .unknownKey : .denied)
+            return fail(.denied, matches.isEmpty ? .unknownKey : .ambiguous)
         }
 
         // Per-key rules come before grants and dialogs. The reply is the same "denied" as an

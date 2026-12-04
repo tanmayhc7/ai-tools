@@ -20,6 +20,7 @@ struct VaultView: View {
     @Local private var changingPassword = false
     @Local private var errorMessage: String?
     @Local private var envImport: EnvImportRequest?
+    @AppStorage("showInMenuBar") private var showInMenuBar = true
 
     @Local private var filter = KeyFilter()
 
@@ -95,7 +96,7 @@ struct VaultView: View {
                         Text("30 days").tag(30)
                     }
                     Toggle("Expiry Notifications", isOn: $store.expiryNotifications)
-                    Toggle("Show in Menu Bar", isOn: $store.showInMenuBar)
+                    Toggle("Show in Menu Bar", isOn: $showInMenuBar)
                     Toggle("Quick Copy Shortcut (\(GlobalHotKey.display))", isOn: $store.quickCopyShortcut)
                     Picker("Keep Replaced Keys For", selection: $store.keyHistoryDays) {
                         Text("7 days").tag(7)
@@ -439,7 +440,7 @@ struct EntryDetailView: View {
                             GridRow {
                                 Text("Expires").foregroundStyle(.secondary)
                                 HStack(spacing: 6) {
-                                    Text(exp.formatted(date: .abbreviated, time: .omitted))
+                                    Text(ExpiryDate.localStart(of: exp).formatted(date: .abbreviated, time: .omitted))
                                     Text("· \(st.label)").foregroundStyle(ExpiryStyle.color(st))
                                 }
                             }
@@ -521,7 +522,8 @@ struct EntryEditor: View {
         _environment = Local(wrappedValue: existing?.env)
         _tagText = Local(wrappedValue: existing?.tagList.joined(separator: ", ") ?? "")
         _hasExpiry = Local(wrappedValue: existing?.expiresAt != nil)
-        _expiry = Local(wrappedValue: existing?.expiresAt ?? (Calendar.current.date(byAdding: .day, value: 90, to: Date()) ?? Date()))
+        _expiry = Local(wrappedValue: existing?.expiresAt.map { ExpiryDate.localStart(of: $0) }
+                        ?? (Calendar.current.date(byAdding: .day, value: 90, to: Date()) ?? Date()))
         // Keys saved before this feature are left alone: the field only appears for new keys,
         // or for a key that already has an expiry.
         offersExpiry = existing == nil || existing?.expiresAt != nil
@@ -529,6 +531,18 @@ struct EntryEditor: View {
 
     private var isNew: Bool { if case .new = target { return true }; return false }
     private var editingID: APIKeyEntry.ID? { if case .edit(let e) = target { return e.id }; return nil }
+
+    /// Another key with the name being typed. Only blocks saving if the name was changed onto it
+    /// (keys that already share a name from an older version can still be edited and renamed).
+    private var nameClash: APIKeyEntry? {
+        guard !trimmedName.isEmpty, let other = store.entry(named: trimmedName, excluding: editingID) else { return nil }
+        return other
+    }
+    private var nameChangedOntoClash: Bool {
+        guard nameClash != nil else { return false }
+        if case .edit(let e) = target { return !AgentProtocol.names(e.name, match: trimmedName) }
+        return true
+    }
 
     private func article(_ word: String) -> String {
         ["a", "e", "i", "o", "u"].contains(word.prefix(1).lowercased()) ? "an" : "a"
@@ -581,6 +595,11 @@ struct EntryEditor: View {
                           systemImage: "sparkles")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                if let clash = nameClash {
+                    Label("Another key is already called “\(clash.name)”. Scripts and agents couldn't tell them apart.",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(.orange)
+                }
                 if let dup = store.entry(withSecret: trimmedSecret, excluding: editingID) {
                     Label("This key is already saved as “\(dup.name)”.", systemImage: "exclamationmark.triangle.fill")
                         .font(.caption).foregroundStyle(.orange)
@@ -619,7 +638,7 @@ struct EntryEditor: View {
                 Button("Save", action: save)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(trimmedName.isEmpty || trimmedSecret.isEmpty)
+                    .disabled(trimmedName.isEmpty || trimmedSecret.isEmpty || nameChangedOntoClash)
             }
             .padding([.horizontal, .bottom], 20)
         }
@@ -640,7 +659,7 @@ struct EntryEditor: View {
         if agentNever != entry.agentNever { entry.agentNever = agentNever }
         let parsed = KeyTags.parse(tagText)
         if parsed != entry.tagList { entry.tags = parsed.isEmpty ? nil : parsed }
-        if offersExpiry { entry.expiresAt = hasExpiry ? Calendar.current.startOfDay(for: expiry) : nil }
+        if offersExpiry { entry.expiresAt = hasExpiry ? ExpiryDate.stored(fromPicked: expiry) : nil }
         onSave(entry)
         dismiss()
     }
