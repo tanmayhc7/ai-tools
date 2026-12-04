@@ -90,6 +90,7 @@ flowchart TB
 | `ApprovalPresenter.swift` | The Allow or Deny window | what you click |
 | `AgentViews.swift` | The Agent Access panel (switch, active access, activity log) | the settings panel |
 | `TouchIDUnlock.swift` | Unlocking with a fingerprint: the vault key sealed to a Secure Enclave key | Touch ID |
+| `KeyOrganization.swift` | Tags, environments, favourites, and the filter and sort order of the list | finding keys |
 | `KeyExpiry.swift` | Optional expiry dates: the status of each key, and the generic reminders macOS shows | expiry warnings |
 | `Foreground.swift`, `Logo.swift`, `Local.swift` | Small helpers. `Local` stands in for a SwiftUI feature that needs full Xcode | little things |
 
@@ -186,6 +187,14 @@ flowchart LR
 - The password is still required **after a restart** and **every 7 days**, so you don't forget it.
 - Touch ID failures are counted by macOS, not by KeyVault's lockout.
 - Tests use an ordinary software key in place of the chip (`TouchIDKeyAgreement`), so the sealing, tamper and expiry rules are all tested; the real fingerprint prompt can only be checked by hand.
+
+### Tags, environments and favourites (`KeyOrganization.swift`)
+
+Three optional fields on each key: `tags` (up to 10, lowercased, 24 characters each), `environment` and `isFavorite`. They are only written when they hold something, so an old key you never touch stays exactly as it was, and a test checks that re-saving one adds no new fields.
+
+`environment` is stored as plain text rather than as the `KeyEnvironment` enum. If a future version adds a new environment and you open the vault with an older KeyVault, the unknown value is simply ignored instead of making the vault fail to load.
+
+`KeyFilter.apply` does the search, the filter and the sort (favourites first, then by name) in one place, with no UI code, so it is fully tested.
 
 ### Expiry dates (`KeyExpiry.swift`)
 
@@ -314,7 +323,7 @@ Two ideas worth knowing:
 |---|---|---|
 | `tests/main.swift` | 25 | encryption, tampering, wrong passwords, password policy |
 | `tests/agent/main.swift` | 123 | message parsing, process inspection, every rule, and attacks on real sockets: garbage, floods, a client that vanishes, planted sockets, a wrong-user caller |
-| `tests/integration/main.swift` | 48 | the **real** app model running in a throwaway home folder, with a stand-in for the approval window |
+| `tests/integration/main.swift` | 62 | the **real** app model running in a throwaway home folder, with a stand-in for the approval window |
 | `agent/tests/test_client.py` | 16 | the Python client, including refusing unsafe sockets |
 
 Run one yourself:

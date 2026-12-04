@@ -20,18 +20,19 @@ struct VaultView: View {
     @Local private var changingPassword = false
     @Local private var errorMessage: String?
 
-    private var filtered: [APIKeyEntry] {
-        let q = search.trimmingCharacters(in: .whitespaces).lowercased()
-        return store.entries
-            .filter { q.isEmpty || $0.name.lowercased().contains(q)
-                || $0.service.lowercased().contains(q) || $0.notes.lowercased().contains(q) }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-    }
+    @Local private var filter = KeyFilter()
+
+    private var filtered: [APIKeyEntry] { filter.apply(store.entries, search: search) }
 
     var body: some View {
         NavigationSplitView {
             List(filtered, selection: $selection) { entry in
                 EntryRow(entry: entry, warnDays: store.expiryWarnDays).tag(entry.id)
+                    .contextMenu {
+                        Button(entry.favorite ? "Remove from Favourites" : "Add to Favourites") {
+                            run { try store.setFavorite(entry.id, !entry.favorite) }
+                        }
+                    }
             }
             .safeAreaInset(edge: .top) {
                 let n = store.expiringEntries.count
@@ -51,15 +52,20 @@ struct VaultView: View {
                 if store.entries.isEmpty {
                     ContentUnavailableView("No keys yet", systemImage: "key",
                                            description: Text("Click + to add your first API key."))
+                } else if filtered.isEmpty && search.isEmpty {
+                    ContentUnavailableView("No keys match this filter", systemImage: "line.3.horizontal.decrease.circle",
+                                           description: Text("Change or clear the filter above the list."))
                 } else if filtered.isEmpty {
                     ContentUnavailableView.search(text: search)
                 }
             }
+            .safeAreaInset(edge: .bottom) { FilterBar(filter: $filter, tags: KeyFilter.allTags(in: store.entries)) }
             .navigationSplitViewColumnWidth(min: 220, ideal: 260)
         } detail: {
             if let id = selection, let entry = store.entries.first(where: { $0.id == id }) {
                 EntryDetailView(entry: entry,
                                 onEdit: { editing = .edit(entry) },
+                                onFavorite: { run { try store.setFavorite(entry.id, !entry.favorite) } },
                                 onDelete: { run { try store.delete(id: entry.id); selection = nil } })
                     .id(entry.id)
             } else {
@@ -157,6 +163,70 @@ struct Avatar: View {
     }
 }
 
+struct FilterBar: View {
+    @Binding var filter: KeyFilter
+    let tags: [String]
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Menu {
+                Toggle("Favourites Only", isOn: $filter.favoritesOnly)
+                Picker("Environment", selection: $filter.environment) {
+                    Text("Any").tag(KeyEnvironment?.none)
+                    ForEach(KeyEnvironment.allCases) { Text($0.label).tag(Optional($0)) }
+                }
+                if !tags.isEmpty {
+                    Picker("Tag", selection: $filter.tag) {
+                        Text("Any").tag(String?.none)
+                        ForEach(tags, id: \.self) { Text($0).tag(Optional($0)) }
+                    }
+                }
+                if filter.isActive {
+                    Divider()
+                    Button("Clear Filter") { filter = KeyFilter() }
+                }
+            } label: {
+                Label(summary, systemImage: filter.isActive ? "line.3.horizontal.decrease.circle.fill"
+                                                            : "line.3.horizontal.decrease.circle")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            Spacer()
+        }
+        .font(.callout)
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(.bar)
+    }
+
+    private var summary: String {
+        var parts: [String] = []
+        if filter.favoritesOnly { parts.append("Favourites") }
+        if let e = filter.environment { parts.append(e.label) }
+        if let t = filter.tag { parts.append("#\(t)") }
+        return parts.isEmpty ? "Filter" : parts.joined(separator: " · ")
+    }
+}
+
+struct EnvironmentChip: View {
+    let env: KeyEnvironment
+    var body: some View {
+        Text(env.short)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .foregroundStyle(color)
+            .background(color.opacity(0.15), in: Capsule())
+    }
+    private var color: Color {
+        switch env {
+        case .production: return .red
+        case .staging: return .orange
+        case .development: return .blue
+        case .test: return .gray
+        case .personal: return .purple
+        }
+    }
+}
+
 enum ExpiryStyle {
     static func color(_ s: ExpiryStatus) -> Color {
         if case .expired = s { return .red }
@@ -171,7 +241,15 @@ struct EntryRow: View {
         HStack(spacing: 10) {
             Avatar(name: entry.name)
             VStack(alignment: .leading, spacing: 1) {
-                Text(entry.name).lineLimit(1)
+                HStack(spacing: 4) {
+                    Text(entry.name).lineLimit(1)
+                    if let env = entry.env { EnvironmentChip(env: env) }
+                    Spacer(minLength: 0)
+                    if entry.favorite {
+                        Image(systemName: "star.fill").font(.caption2).foregroundStyle(.yellow)
+                            .accessibilityLabel("Favourite")
+                    }
+                }
                 if !entry.service.isEmpty {
                     Text(entry.service).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -188,6 +266,7 @@ struct EntryRow: View {
 struct EntryDetailView: View {
     let entry: APIKeyEntry
     let onEdit: () -> Void
+    var onFavorite: () -> Void = {}
     let onDelete: () -> Void
 
     @EnvironmentObject private var store: VaultStore
@@ -210,8 +289,24 @@ struct EntryDetailView: View {
                         if !entry.service.isEmpty {
                             Text(entry.service).foregroundStyle(.secondary).textSelection(.enabled)
                         }
+                        if entry.env != nil || !entry.tagList.isEmpty {
+                            HStack(spacing: 5) {
+                                if let env = entry.env { EnvironmentChip(env: env) }
+                                ForEach(entry.tagList, id: \.self) { t in
+                                    Text("#\(t)").font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(.top, 2)
+                        }
                     }
                     Spacer()
+                    Button(action: onFavorite) {
+                        Image(systemName: entry.favorite ? "star.fill" : "star")
+                            .foregroundStyle(entry.favorite ? .yellow : .secondary)
+                            .font(.title3)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(entry.favorite ? "Remove from Favourites" : "Add to Favourites")
                 }
 
                 section("API Key") {
@@ -312,6 +407,8 @@ struct EntryEditor: View {
     @Local private var secret: String
     @Local private var notes: String
     @Local private var showSecret = false
+    @Local private var environment: KeyEnvironment?
+    @Local private var tagText: String
     @Local private var hasExpiry: Bool
     @Local private var expiry: Date
     private let offersExpiry: Bool
@@ -325,6 +422,8 @@ struct EntryEditor: View {
         _service = Local(wrappedValue: existing?.service ?? "")
         _secret = Local(wrappedValue: existing?.secret ?? "")
         _notes = Local(wrappedValue: existing?.notes ?? "")
+        _environment = Local(wrappedValue: existing?.env)
+        _tagText = Local(wrappedValue: existing?.tagList.joined(separator: ", ") ?? "")
         _hasExpiry = Local(wrappedValue: existing?.expiresAt != nil)
         _expiry = Local(wrappedValue: existing?.expiresAt ?? (Calendar.current.date(byAdding: .day, value: 90, to: Date()) ?? Date()))
         // Keys saved before this feature are left alone: the field only appears for new keys,
@@ -360,6 +459,11 @@ struct EntryEditor: View {
                     .buttonStyle(.borderless)
                     .help(showSecret ? "Hide key" : "Show key")
                 }
+                Picker("Environment", selection: $environment) {
+                    Text("None").tag(KeyEnvironment?.none)
+                    ForEach(KeyEnvironment.allCases) { Text($0.label).tag(Optional($0)) }
+                }
+                TextField("Tags", text: $tagText, prompt: Text("Optional, e.g. work, ai"))
                 if offersExpiry {
                     Toggle("Key expires", isOn: $hasExpiry)
                     if hasExpiry {
@@ -401,6 +505,10 @@ struct EntryEditor: View {
         entry.service = service.trimmingCharacters(in: .whitespacesAndNewlines)
         entry.secret = trimmedSecret
         entry.notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Only set the new fields when they hold something, so an untouched old key stays byte-identical.
+        if environment != entry.env { entry.env = environment }
+        let parsed = KeyTags.parse(tagText)
+        if parsed != entry.tagList { entry.tags = parsed.isEmpty ? nil : parsed }
         if offersExpiry { entry.expiresAt = hasExpiry ? Calendar.current.startOfDay(for: expiry) : nil }
         onSave(entry)
         dismiss()

@@ -13,7 +13,7 @@
 <!-- badges -->
 <p align="center">
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-0A84FF?style=flat-square&logo=apple&logoColor=white">
-  <img alt="212 automated tests" src="https://img.shields.io/badge/automated%20tests-212-2EA043?style=flat-square">
+  <img alt="226 automated tests" src="https://img.shields.io/badge/automated%20tests-226-2EA043?style=flat-square">
   <img alt="Network code: none" src="https://img.shields.io/badge/network%20code-none-D29922?style=flat-square">
   <img alt="agent access: off by default" src="https://img.shields.io/badge/agent%20access-off%20by%20default-4F46E5?style=flat-square">
 </p>
@@ -115,7 +115,10 @@ On first launch, choose a **master password**. The app enforces:
 | Add a key | **+** in the toolbar, or <kbd>⌘</kbd><kbd>N</kbd> |
 | Copy the selected key | **Copy**, or <kbd>⌘</kbd><kbd>⇧</kbd><kbd>C</kbd> (clipboard clears after 30 s) |
 | Show or hide a key | **Reveal** / **Hide** |
-| Search | The search field above the list (matches name, service and notes) |
+| Search | The search field above the list (matches name, service, notes, tags and environment) |
+| Label keys | When adding or editing a key: pick an **Environment** (Production, Staging, Development, Test, Personal) and add **Tags** separated by commas |
+| Show only some keys | **Filter** at the bottom of the list: favourites, an environment, or a tag |
+| Pin a key to the top | ☆ next to its name, or right-click it → **Add to Favourites** |
 | Lock now | 🔒 in the toolbar, or <kbd>⌘</kbd><kbd>L</kbd> |
 | Unlock with your fingerprint | ⚙️ → **Unlock with Touch ID** (Macs with Touch ID). Your master password is still asked for after a restart and once a week |
 | Change auto-lock time | ⚙️ → **Auto-lock After** |
@@ -351,7 +354,7 @@ keyvault/
 └── assets/logo.png
 ```
 
-`./build.sh` runs all 212 tests before building. None of them touch your real vault.
+`./build.sh` runs all 226 tests before building. None of them touch your real vault.
 
 ---
 

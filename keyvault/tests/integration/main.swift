@@ -257,6 +257,34 @@ func runAll() async {
         _ = await holding
     }
 
+    // --- Tags, environments, favourites
+    do {
+        check(KeyTags.parse("Work, AI,  work, ,ai") == ["work", "ai"], "tags: trimmed, lowercased, de-duplicated")
+        check(KeyTags.parse((1...30).map { "t\($0)" }.joined(separator: ",")).count == KeyTags.maxTags, "tags: at most \(KeyTags.maxTags)")
+        check(KeyTags.parse(String(repeating: "x", count: 100)).first?.count == KeyTags.maxLength, "tags: each one length-capped")
+        func mk(_ n: String, env: KeyEnvironment? = nil, tags: [String]? = nil, fav: Bool = false) -> APIKeyEntry {
+            var e = APIKeyEntry(name: n, service: "", secret: "s", notes: ""); e.env = env; e.tags = tags; e.favorite = fav; return e
+        }
+        let all = [mk("Zeta", fav: true), mk("alpha", env: .production, tags: ["work"]), mk("Beta", env: .staging, tags: ["ai", "work"]), mk("Old")]
+        check(KeyFilter().apply(all, search: "").map(\.name) == ["Zeta", "alpha", "Beta", "Old"], "filter: favourites first, then by name")
+        check(KeyFilter(environment: .production).apply(all, search: "").map(\.name) == ["alpha"], "filter: by environment")
+        check(KeyFilter(tag: "work").apply(all, search: "").map(\.name) == ["alpha", "Beta"], "filter: by tag")
+        check(KeyFilter(favoritesOnly: true).apply(all, search: "").map(\.name) == ["Zeta"], "filter: favourites only")
+        check(KeyFilter().apply(all, search: "ai").map(\.name) == ["Beta"], "search: matches tags")
+        check(KeyFilter().apply(all, search: "prod").map(\.name) == ["alpha"], "search: matches environment")
+        check(KeyFilter.allTags(in: all) == ["ai", "work"], "filter: tag list for the menu")
+        var f = mk("x", fav: true); f.favorite = false
+        check(f.isFavorite == nil, "favourite: switching it off leaves no field behind")
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+        let future = Data(#"{"id":"11111111-1111-1111-1111-111111111111","name":"N","service":"","secret":"x","notes":"","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:00:00Z","environment":"moon-base"}"#.utf8)
+        let fe = try? dec.decode(APIKeyEntry.self, from: future)
+        check(fe != nil && fe?.env == nil, "environment: an unknown value from a newer version still loads")
+        let legacy = Data(#"{"id":"11111111-1111-1111-1111-111111111111","name":"N","service":"","secret":"x","notes":"","createdAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:00:00Z"}"#.utf8)
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601; enc.outputFormatting = .sortedKeys
+        let roundTrip = (try? dec.decode(APIKeyEntry.self, from: legacy)).flatMap { try? enc.encode($0) }.map { String(decoding: $0, as: UTF8.self) } ?? ""
+        check(!roundTrip.contains("tags") && !roundTrip.contains("environment") && !roundTrip.contains("isFavorite") && !roundTrip.contains("expiresAt"), "old keys: saving them again adds no new fields", detail: roundTrip)
+    }
+
     // --- Touch ID sealing (a software key stands in for the Secure Enclave)
     do {
         let device = P256.KeyAgreement.PrivateKey()
