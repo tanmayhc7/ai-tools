@@ -107,6 +107,7 @@ struct UnlockView: View {
     @Local private var password = ""
     @Local private var busy = false
     @Local private var error: String?
+    @Local private var touchIDNote: String?
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -140,11 +141,39 @@ struct UnlockView: View {
                     .disabled(password.isEmpty || busy || wait > 0)
                 }
             }
+            if store.touchIDEnabled {
+                if let note = touchIDNote {
+                    Text(note).font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Button(action: touchID) {
+                        Label("Unlock with Touch ID", systemImage: "touchid").frame(maxWidth: .infinity)
+                    }
+                    .disabled(busy)
+                }
+            }
             if store.hasBackups {
                 RestoreBackupButton(label: "Restore from backup…")
             }
         }
-        .onAppear { focused = true }
+        .onAppear {
+            focused = true
+            touchIDNote = store.touchIDBlockedReason
+            // Offer the fingerprint straight away, but only when the user is looking at the window.
+            if store.touchIDEnabled, touchIDNote == nil, NSApp.isActive { touchID() }
+        }
+    }
+
+    private func touchID() {
+        guard !busy else { return }
+        busy = true; error = nil
+        Task {
+            do { try await store.unlockWithTouchID() }
+            catch is CancellationError { focused = true }
+            catch TouchIDError.needsPassword(let why) { touchIDNote = why; focused = true }
+            catch { self.error = error.localizedDescription; focused = true }
+            busy = false
+        }
     }
 
     private func unlock() {

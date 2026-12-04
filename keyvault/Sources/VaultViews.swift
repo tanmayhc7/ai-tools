@@ -88,6 +88,10 @@ struct VaultView: View {
                         Text("30 days").tag(30)
                     }
                     Toggle("Expiry Notifications", isOn: $store.expiryNotifications)
+                    if TouchIDUnlock.hardwareAvailable {
+                        Toggle("Unlock with Touch ID", isOn: Binding(get: { store.touchIDEnabled },
+                                                                     set: { on in run { try store.setTouchID(on) } }))
+                    }
                     Button(agent.grants.isEmpty ? "Agent Access…" : "Agent Access (\(agent.grants.count) active)…") {
                         showingAgents = true
                     }
