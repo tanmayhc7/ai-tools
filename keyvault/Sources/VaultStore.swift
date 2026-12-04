@@ -58,9 +58,6 @@ final class VaultStore: ObservableObject {
     @Published var agentRefuseExpired: Bool {
         didSet { UserDefaults.standard.set(agentRefuseExpired, forKey: "agentRefuseExpired") }
     }
-    @Published var showInMenuBar: Bool {
-        didSet { UserDefaults.standard.set(showInMenuBar, forKey: "showInMenuBar") }
-    }
     @Published var quickCopyShortcut: Bool {
         didSet {
             UserDefaults.standard.set(quickCopyShortcut, forKey: "quickCopyShortcut")
@@ -99,7 +96,6 @@ final class VaultStore: ObservableObject {
     init(approver: (any Approving)? = nil, agentConfig: AccessController.Config = .init()) {
         let saved = UserDefaults.standard.object(forKey: "autoLockMinutes") as? Int
         autoLockMinutes = saved ?? 5
-        showInMenuBar = UserDefaults.standard.object(forKey: "showInMenuBar") as? Bool ?? true
         quickCopyShortcut = UserDefaults.standard.object(forKey: "quickCopyShortcut") as? Bool ?? true
         agentRefuseExpired = UserDefaults.standard.object(forKey: "agentRefuseExpired") as? Bool ?? true
         keyHistoryDays = UserDefaults.standard.object(forKey: "keyHistoryDays") as? Int ?? 30
@@ -165,8 +161,6 @@ final class VaultStore: ObservableObject {
         }
         guard generation == lockGeneration else { return }   // locked while we were deriving
         try finishUnlock(key: result.0, plaintext: result.1, salt: fileSalt, iterations: file.iterations)
-        failedUnlocks = 0
-        setBlockedUntil(nil)
         if touchIDEnabled { refreshTouchID(passwordTyped: true) }
         if file.iterations < VaultCrypto.upgradeThreshold {
             Task { try? await upgradeKDF(password: password) }
@@ -182,6 +176,9 @@ final class VaultStore: ObservableObject {
         lastActivity = Date()
         phase = .unlocked
         unlockRequestNote = nil
+        // Any successful unlock (password or Touch ID) forgives earlier wrong passwords.
+        failedUnlocks = 0
+        setBlockedUntil(nil)
         rescheduleExpiryAlerts()
     }
 
@@ -294,14 +291,55 @@ final class VaultStore: ObservableObject {
 
     // MARK: Entries
 
-    func add(_ entry: APIKeyEntry) throws {
-        try commit(entries + [entry])
+    /// Names must be unique, using the same matching scripts and agents use (case and accents
+    /// normalised). Two keys with one name would make every agent request for it ambiguous.
+    struct NameTakenError: LocalizedError {
+        let name: String
+        var errorDescription: String? {
+            "Another key is already called “\(name)”. Choose a different name, so scripts and agents can tell them apart."
+        }
     }
 
-    /// Adds several keys in one save (one backup, one write).
+    /// The saved key with this name (agent matching rules), if any.
+    func entry(named name: String, excluding id: APIKeyEntry.ID? = nil) -> APIKeyEntry? {
+        entries.first { $0.id != id && AgentProtocol.names($0.name, match: name) }
+    }
+
+    func add(_ entry: APIKeyEntry) throws {
+        try add(contentsOf: [entry])
+    }
+
+    /// Adds several keys in one save (one backup, one write). Refuses the whole batch if any
+    /// name is already taken, or used twice in the batch.
     func add(contentsOf new: [APIKeyEntry]) throws {
         guard !new.isEmpty else { return }
+        for (i, e) in new.enumerated() {
+            if entry(named: e.name) != nil || new[..<i].contains(where: { AgentProtocol.names($0.name, match: e.name) }) {
+                throw NameTakenError(name: e.name)
+            }
+        }
         try commit(entries + new)
+    }
+
+    /// Imports in one save: new keys are added, and `replacing` gives existing keys a new value
+    /// (the old value goes to key history, like any edit).
+    func importKeys(adding new: [APIKeyEntry], replacing: [(id: APIKeyEntry.ID, secret: String)]) throws {
+        var list = entries
+        let now = Date()
+        for r in replacing {
+            guard let i = list.firstIndex(where: { $0.id == r.id }), list[i].secret != r.secret else { continue }
+            let old = list[i].secret
+            list[i].secret = r.secret
+            list[i].updatedAt = now
+            list[i].recordReplaced(old, at: now, keepDays: keyHistoryDays)
+        }
+        for (i, e) in new.enumerated() {
+            if list.contains(where: { AgentProtocol.names($0.name, match: e.name) })
+                || new[..<i].contains(where: { AgentProtocol.names($0.name, match: e.name) }) {
+                throw NameTakenError(name: e.name)
+            }
+        }
+        try commit(list + new)
     }
 
     /// The saved key that already has this exact value, if any.
@@ -313,6 +351,11 @@ final class VaultStore: ObservableObject {
     func update(_ entry: APIKeyEntry) throws {
         var list = entries
         guard let i = list.firstIndex(where: { $0.id == entry.id }) else { return }
+        // Renaming onto another key's name is refused. (Keys that already share a name from an
+        // older version can still be edited, so the user can rename one of them.)
+        if !AgentProtocol.names(list[i].name, match: entry.name), self.entry(named: entry.name, excluding: entry.id) != nil {
+            throw NameTakenError(name: entry.name)
+        }
         var e = entry
         e.updatedAt = Date()
         e.recordReplaced(list[i].secret, at: e.updatedAt, keepDays: keyHistoryDays)
@@ -365,7 +408,7 @@ final class VaultStore: ObservableObject {
     /// Keys that are expired or inside the warning window, soonest first.
     var expiringEntries: [APIKeyEntry] {
         entries.filter { $0.expiryStatus(warnDays: expiryWarnDays).needsAttention }
-            .sorted { ($0.expiresAt ?? .distantFuture) < ($1.expiresAt ?? .distantFuture) }
+            .sorted { ($0.expiresAt.map { ExpiryDate.localStart(of: $0) } ?? .distantFuture) < ($1.expiresAt.map { ExpiryDate.localStart(of: $0) } ?? .distantFuture) }
     }
 
     // MARK: Clipboard

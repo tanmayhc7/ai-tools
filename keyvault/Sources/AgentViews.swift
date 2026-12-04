@@ -139,6 +139,7 @@ struct AgentAccessView: View {
         case .allowedByGrant: return "Allowed (active access)"
         case .denied: return "Denied"
         case .unknownKey: return "No such key"
+        case .ambiguous: return "Refused (more than one key has this name)"
         case .refusedByRule: return "Refused (key set to never)"
         case .refusedExpired: return "Refused (key expired)"
         case .timedOut: return "No answer"
@@ -153,10 +154,10 @@ struct AgentAccessView: View {
     }
 
     private func icon(_ o: AccessLogEntry.Outcome) -> String {
-        o.delivered ? "checkmark.circle.fill" : (o == .denied || o == .unknownKey || o == .blocked || o == .paused || o == .refusedByRule || o == .refusedExpired ? "xmark.octagon.fill" : "minus.circle.fill")
+        o.delivered ? "checkmark.circle.fill" : (o == .denied || o == .unknownKey || o == .blocked || o == .paused || o == .refusedByRule || o == .refusedExpired || o == .ambiguous ? "xmark.octagon.fill" : "minus.circle.fill")
     }
 
     private func color(_ o: AccessLogEntry.Outcome) -> Color {
-        o.delivered ? .green : (o == .denied || o == .unknownKey || o == .blocked || o == .badRequest || o == .refusedByRule || o == .refusedExpired ? .red : .secondary)
+        o.delivered ? .green : (o == .denied || o == .unknownKey || o == .blocked || o == .badRequest || o == .refusedByRule || o == .refusedExpired || o == .ambiguous ? .red : .secondary)
     }
 }

@@ -46,10 +46,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+/// The one vault model. Held outside the `App` on purpose: an `App` that observes the store
+/// rebuilds every scene and the main menu on each change, and with a menu-bar item that turned
+/// into an endless redraw loop (100% CPU, then a crash). Views observe the store themselves.
+@MainActor
+enum AppModel {
+    static let store = VaultStore()
+}
+
 @main
 struct KeyVaultApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @StateObject private var store = VaultStore()
+    @AppStorage("showInMenuBar") private var showInMenuBar = true
+    private var store: VaultStore { AppModel.store }
 
     var body: some Scene {
         Window("KeyVault", id: "main") {
@@ -63,16 +72,30 @@ struct KeyVaultApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandMenu("Vault") {
-                Button("Lock Vault") { store.lock() }
+                Button("Lock Vault") { AppModel.store.lock() }
                     .keyboardShortcut("l", modifiers: [.command])
             }
         }
 
-        MenuBarExtra("KeyVault", systemImage: store.phase == .unlocked ? "key.fill" : "key",
-                     isInserted: $store.showInMenuBar) {
+        // SwiftUI may write this binding back while it updates the menu bar; ignoring writes that
+        // don't change anything stops that from scheduling yet another update.
+        MenuBarExtra(isInserted: Binding(get: { showInMenuBar },
+                                         set: { if $0 != showInMenuBar { showInMenuBar = $0 } })) {
             MenuBarContent().environmentObject(store)
+        } label: {
+            MenuBarIcon(store: store)
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+/// The menu-bar icon: a filled key while unlocked. It observes the store itself, so a change
+/// redraws only this icon, not the whole app.
+struct MenuBarIcon: View {
+    @ObservedObject var store: VaultStore
+    var body: some View {
+        Image(systemName: store.phase == .unlocked ? "key.fill" : "key")
+            .accessibilityLabel("KeyVault")
     }
 }
 
@@ -82,9 +105,19 @@ struct MenuBarContent: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismiss
 
+    /// The menu-bar panel's own window. SwiftUI's `dismiss` isn't documented to close a
+    /// `.window`-style MenuBarExtra, so it is closed directly as well.
+    @Local private var holder = WindowHolder()
+
     var body: some View {
-        QuickCopyView(onClose: { dismiss() }, onOpenMain: openMain)
+        QuickCopyView(onClose: close, onOpenMain: openMain)
+            .background(WindowReader(holder: holder))
             .onAppear(perform: wire)
+    }
+
+    private func close() {
+        dismiss()
+        if let w = holder.window, w.isVisible { w.close() }
     }
 
     private func openMain() {
@@ -112,5 +145,20 @@ struct QuickCopyWiring: ViewModifier {
             GlobalHotKey.shared.action = { QuickCopyPanel.shared.toggle() }
             GlobalHotKey.shared.setEnabled(store.quickCopyShortcut)
         }
+    }
+}
+
+/// Remembers the window a SwiftUI view is in, without observing anything (no redraws).
+final class WindowHolder { weak var window: NSWindow? }
+
+struct WindowReader: NSViewRepresentable {
+    let holder: WindowHolder
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView()
+        DispatchQueue.main.async { [weak v] in holder.window = v?.window }
+        return v
+    }
+    func updateNSView(_ v: NSView, context: Context) {
+        if holder.window == nil { DispatchQueue.main.async { [weak v] in holder.window = v?.window } }
     }
 }

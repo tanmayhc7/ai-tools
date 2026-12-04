@@ -76,9 +76,33 @@ enum EnvFile {
         let name = line[..<eq].trimmingCharacters(in: .whitespaces)
         guard name.range(of: #"^[A-Za-z_][A-Za-z0-9_.\-]{0,127}$"#, options: .regularExpression) != nil else { return nil }
         var value = line[line.index(after: eq)...].trimmingCharacters(in: .whitespaces)
-        if let q = value.first, q == "\"" || q == "'" {
+        if value.first == "\"" {
+            // Double quotes: \" \\ \n \r \t are escapes, as in dotenv. Stop at the first unescaped quote.
+            var out = "", escaped = false, closed = false
+            for c in value.dropFirst() {
+                if escaped {
+                    switch c {
+                    case "n": out.append("\n")
+                    case "r": out.append("\r")
+                    case "t": out.append("\t")
+                    case "\"", "\\": out.append(c)
+                    default: out.append("\\"); out.append(c)   // unknown escape: keep it as written
+                    }
+                    escaped = false
+                } else if c == "\\" {
+                    escaped = true
+                } else if c == "\"" {
+                    closed = true; break
+                } else {
+                    out.append(c)
+                }
+            }
+            guard closed else { return nil }   // unterminated (multi-line) value: skip rather than guess
+            value = out
+        } else if value.first == "'" {
+            // Single quotes are literal.
             let body = value.dropFirst()
-            guard let end = body.firstIndex(of: q) else { return nil }   // unterminated (multi-line) value: skip
+            guard let end = body.firstIndex(of: "'") else { return nil }
             value = String(body[..<end])
         } else if let hash = value.range(of: " #") {
             value = value[..<hash.lowerBound].trimmingCharacters(in: .whitespaces)
