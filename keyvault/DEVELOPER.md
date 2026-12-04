@@ -92,6 +92,7 @@ flowchart TB
 | `TouchIDUnlock.swift` | Unlocking with a fingerprint: the vault key sealed to a Secure Enclave key | Touch ID |
 | `KeyOrganization.swift` | Tags, environments, favourites, and the filter and sort order of the list | finding keys |
 | `KeyHistory.swift` | Previous values of a key after you replace it, and rolling back | key history |
+| `QuickCopy.swift` | The menu-bar list, the ⌥⌘K floating panel and the global shortcut | quick copy |
 | `KeyExpiry.swift` | Optional expiry dates: the status of each key, and the generic reminders macOS shows | expiry warnings |
 | `Foreground.swift`, `Logo.swift`, `Local.swift` | Small helpers. `Local` stands in for a SwiftUI feature that needs full Xcode | little things |
 
@@ -204,6 +205,16 @@ When you edit a key and its value changes, `VaultStore.update` stores the old va
 - Old values are kept for `keyHistoryDays` (⚙️ → **Keep Replaced Keys For**: 7, 30 or 90 days, or not at all). Every save drops values past that window. Choosing **Don't keep** removes them all at the next save.
 - **Use This Key** swaps: the old value becomes current and the current one becomes the newest previous value, so a rollback can itself be undone.
 - Scripts and agents only ever receive the current value, and LeakGuard only checks current values.
+
+### Quick copy (`QuickCopy.swift`)
+
+One SwiftUI view, `QuickCopyView`, is shown in two places: the menu-bar icon (a `MenuBarExtra`) and a small floating panel opened by **⌥⌘K** from any app.
+
+- It lists **names only**, up to 8: favourites first, then names that start with what you typed, then other matches (`QuickCopy.results`, tested). Return copies the selected key through the same `copyToClipboard` as the main window: this Mac only, hidden from clipboard managers, cleared after 30 seconds.
+- While locked it shows nothing but "KeyVault is locked", plus **Unlock with Touch ID** if that is set up.
+- The shortcut uses Carbon's `RegisterEventHotKey`, which needs no Accessibility permission and can't see other keystrokes. ⚙️ → **Quick Copy Shortcut** turns it off.
+- The panel is excluded from screen capture and closes as soon as it loses focus.
+- With **Show in Menu Bar** on, closing the main window leaves KeyVault running in the menu bar. Auto-lock still applies.
 
 ### Expiry dates (`KeyExpiry.swift`)
 
@@ -343,7 +354,7 @@ Two rules are checked **before** any existing access window and before any dialo
 |---|---|---|
 | `tests/main.swift` | 25 | encryption, tampering, wrong passwords, password policy |
 | `tests/agent/main.swift` | 130 | message parsing, process inspection, every rule, and attacks on real sockets: garbage, floods, a client that vanishes, planted sockets, a wrong-user caller |
-| `tests/integration/main.swift` | 75 | the **real** app model running in a throwaway home folder, with a stand-in for the approval window |
+| `tests/integration/main.swift` | 79 | the **real** app model running in a throwaway home folder, with a stand-in for the approval window |
 | `agent/tests/test_client.py` | 16 | the Python client, including refusing unsafe sockets |
 
 Run one yourself:

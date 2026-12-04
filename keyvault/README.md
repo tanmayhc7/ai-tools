@@ -13,7 +13,7 @@
 <!-- badges -->
 <p align="center">
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-0A84FF?style=flat-square&logo=apple&logoColor=white">
-  <img alt="246 automated tests" src="https://img.shields.io/badge/automated%20tests-246-2EA043?style=flat-square">
+  <img alt="250 automated tests" src="https://img.shields.io/badge/automated%20tests-250-2EA043?style=flat-square">
   <img alt="Network code: none" src="https://img.shields.io/badge/network%20code-none-D29922?style=flat-square">
   <img alt="agent access: off by default" src="https://img.shields.io/badge/agent%20access-off%20by%20default-4F46E5?style=flat-square">
 </p>
@@ -125,6 +125,7 @@ On first launch, choose a **master password**. The app enforces:
 | Action | How |
 |---|---|
 | Add a key | **+** in the toolbar, or <kbd>⌘</kbd><kbd>N</kbd> |
+| Copy a key without opening the window | Click 🔑 in the menu bar, or press <kbd>⌥</kbd><kbd>⌘</kbd><kbd>K</kbd> anywhere; type a few letters, press Return |
 | Copy the selected key | **Copy**, or <kbd>⌘</kbd><kbd>⇧</kbd><kbd>C</kbd> (clipboard clears after 30 s) |
 | Show or hide a key | **Reveal** / **Hide** |
 | Search | The search field above the list (matches name, service, notes, tags and environment) |
@@ -368,7 +369,7 @@ keyvault/
 └── assets/logo.png
 ```
 
-`./build.sh` runs all 246 tests before building. None of them touch your real vault.
+`./build.sh` runs all 250 tests before building. None of them touch your real vault.
 
 ---
 

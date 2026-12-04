@@ -2,7 +2,10 @@ import SwiftUI
 import AppKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// With the menu-bar icon on, closing the window keeps KeyVault running in the menu bar.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        !(UserDefaults.standard.object(forKey: "showInMenuBar") as? Bool ?? true)
+    }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // No core dumps: a crash must never write decrypted keys to disk.
@@ -51,6 +54,7 @@ struct KeyVaultApp: App {
     var body: some Scene {
         Window("KeyVault", id: "main") {
             RootView()
+                .modifier(QuickCopyWiring(store: store))
                 .environmentObject(store)
                 .environmentObject(store.agent)
                 .frame(minWidth: 780, minHeight: 500)
@@ -62,6 +66,51 @@ struct KeyVaultApp: App {
                 Button("Lock Vault") { store.lock() }
                     .keyboardShortcut("l", modifiers: [.command])
             }
+        }
+
+        MenuBarExtra("KeyVault", systemImage: store.phase == .unlocked ? "key.fill" : "key",
+                     isInserted: $store.showInMenuBar) {
+            MenuBarContent().environmentObject(store)
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
+
+/// Wires the quick-copy panel and the global shortcut to this app's window and store.
+struct MenuBarContent: View {
+    @EnvironmentObject private var store: VaultStore
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        QuickCopyView(onClose: { dismiss() }, onOpenMain: openMain)
+            .onAppear(perform: wire)
+    }
+
+    private func openMain() {
+        openWindow(id: "main")
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func wire() {
+        QuickCopyPanel.shared.store = store
+        QuickCopyPanel.shared.openMain = openMain
+    }
+}
+
+struct QuickCopyWiring: ViewModifier {
+    let store: VaultStore
+    @Environment(\.openWindow) private var openWindow
+
+    func body(content: Content) -> some View {
+        content.onAppear {
+            QuickCopyPanel.shared.store = store
+            QuickCopyPanel.shared.openMain = {
+                openWindow(id: "main")
+                NSApp.activate(ignoringOtherApps: true)
+            }
+            GlobalHotKey.shared.action = { QuickCopyPanel.shared.toggle() }
+            GlobalHotKey.shared.setEnabled(store.quickCopyShortcut)
         }
     }
 }

@@ -94,6 +94,8 @@ struct VaultView: View {
                         Text("30 days").tag(30)
                     }
                     Toggle("Expiry Notifications", isOn: $store.expiryNotifications)
+                    Toggle("Show in Menu Bar", isOn: $store.showInMenuBar)
+                    Toggle("Quick Copy Shortcut (\(GlobalHotKey.display))", isOn: $store.quickCopyShortcut)
                     Picker("Keep Replaced Keys For", selection: $store.keyHistoryDays) {
                         Text("7 days").tag(7)
                         Text("30 days").tag(30)
