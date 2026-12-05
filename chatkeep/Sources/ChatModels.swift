@@ -78,7 +78,13 @@ enum TextCleaning {
             switch scalar.properties.generalCategory {
             case .control, .lineSeparator, .paragraphSeparator, .spaceSeparator:
                 if !lastSpace { out.append(" "); lastSpace = true }
-            case .format, .surrogate, .privateUse, .unassigned:
+            case .format:
+                // Keep the joiners emoji and many scripts need (👩‍💻, Persian), like display() does;
+                // direction overrides and other invisibles are still dropped.
+                if scalar.value == 0x200D || scalar.value == 0x200C || (0xFE00...0xFE0F).contains(scalar.value) {
+                    out.append(scalar); lastSpace = false
+                }
+            case .surrogate, .privateUse, .unassigned:
                 continue
             default:
                 out.append(scalar); lastSpace = false

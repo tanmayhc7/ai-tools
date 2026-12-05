@@ -64,7 +64,7 @@ final class PackModel: ObservableObject {
     }
 
     var selectedTokens: Int {
-        project?.files.reduce(0) { selected.contains($1.path) ? $0 + $1.tokens : $0 } ?? 0
+        project?.files.reduce(0) { selected.contains($1.path) ? $0 + $1.tokens + Packer.overheadTokens(forPath: $1.path) : $0 } ?? 0
     }
 
     var filteredFiles: [FileItem] {
@@ -96,7 +96,7 @@ final class PackModel: ObservableObject {
     }
 
     private func finishLoading(_ p: Project, cancel: LoadCancellation) {
-        guard loadCancel === cancel else { return }
+        guard loadCancel === cancel, !cancel.isCancelled else { return }   // closed or replaced while loading
         project = p
         tree = Self.buildTree(p.files)
         descendants = Self.buildDescendants(p.files)
@@ -106,6 +106,7 @@ final class PackModel: ObservableObject {
 
     func close() {
         loadCancel?.cancel()
+        loadCancel = nil
         packTask?.cancel()
         project = nil; tree = []; result = nil; selected = []; loading = false
     }

@@ -31,6 +31,9 @@ struct Project: Sendable {
     let skippedBinary: Int
     let skippedSymlinks: Int
     let truncated: Bool
+    /// Folders that are repositories of their own (nested repos, submodules): git lists them as a
+    /// single entry, and their files aren't part of this project.
+    var skippedNestedRepos = 0
 }
 
 struct PackResult: Sendable {
@@ -88,6 +91,9 @@ enum Packer {
             return !safeEnvSuffixes.contains { name.hasSuffix($0) }
         }
         if sensitiveNames.contains(name) || sensitiveExtensions.contains(ext) { return true }
+        // Terraform state in any file name (prod.tfstate, x.tfstate.backup) and kubeconfigs hold tokens and keys.
+        if name.contains(".tfstate") || name.hasSuffix(".tfstate") || name.contains("kubeconfig") { return true }
+        if name == "config" && lowerPath.contains("kube") { return true }
         if name.hasPrefix("id_rsa") || name.hasPrefix("id_ed25519") || name.hasPrefix("id_ecdsa") { return true }
         if ext == "json" && (name.contains("credential") || name.contains("service-account")
                              || name.contains("serviceaccount") || name.contains("client_secret")) { return true }
@@ -104,7 +110,21 @@ enum Packer {
                                          in: root, timeout: 60) {
             let paths = data.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
                 .filter { !$0.isEmpty && !$0.split(separator: "/").contains(".git") }
-            return (Array(Set(paths)).sorted(), true, 0)
+            // An empty answer for a folder that has files means the enclosing repo ignores this very
+            // folder; fall through and use the folder's own .gitignore files instead.
+            if !paths.isEmpty || !folderHasFiles(root) { return (Array(Set(paths)).sorted(), true, 0) }
+        }
+        // Not a repo: still follow .gitignore files in the folder. git can do this against a
+        // throwaway empty repository with the folder as its work tree; nothing is written to the folder.
+        if GitRunner.isAvailable, let scratch = makeScratchGitDir() {
+            defer { try? FileManager.default.removeItem(at: scratch) }
+            if let data = try? GitRunner.run(["--git-dir=\(scratch.path)", "--work-tree=.", "ls-files", "-z",
+                                              "--others", "--exclude-standard"], in: root, timeout: 60) {
+                let paths = data.split(separator: 0).map { String(decoding: $0, as: UTF8.self) }
+                    .filter { !$0.isEmpty && !$0.split(separator: "/").contains(".git")
+                              && !$0.split(separator: "/").contains(where: { skipDirectories.contains(String($0)) }) }
+                return (Array(Set(paths)).sorted(), true, 0)
+            }
         }
         var out: [String] = []
         var symlinks = 0
@@ -123,6 +143,28 @@ enum Packer {
         return (out.sorted(), false, symlinks)
     }
 
+    private static func folderHasFiles(_ root: URL) -> Bool {
+        guard let walker = FileManager.default.enumerator(atPath: root.path) else { return false }
+        while let rel = walker.nextObject() as? String {
+            if (walker.fileAttributes?[.type] as? FileAttributeType) == .typeRegular { return true }
+            if (rel as NSString).lastPathComponent == ".git" { walker.skipDescendants() }
+        }
+        return false
+    }
+
+    /// An empty bare repository in a temporary folder (HEAD, objects, refs), used only to let git
+    /// apply .gitignore rules to a folder that isn't a repo.
+    private static func makeScratchGitDir() -> URL? {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent("contextpack-git-\(UUID().uuidString)")
+        do {
+            try fm.createDirectory(at: dir.appendingPathComponent("objects"), withIntermediateDirectories: true)
+            try fm.createDirectory(at: dir.appendingPathComponent("refs"), withIntermediateDirectories: true)
+            try "ref: refs/heads/main\n".write(to: dir.appendingPathComponent("HEAD"), atomically: true, encoding: .utf8)
+            return dir
+        } catch { return nil }
+    }
+
     // MARK: Loading
 
     static func load(root: URL, cancel: LoadCancellation, progress: (Int, Int) -> Void = { _, _ in }) -> Project {
@@ -130,7 +172,7 @@ enum Packer {
         let (paths, usedGit, listedSymlinks) = listFiles(root: root, cancel: cancel)
         var files: [FileItem] = []
         var contents: [String: String] = [:]
-        var skippedBinary = 0, symlinks = listedSymlinks, totalBytes = 0
+        var skippedBinary = 0, symlinks = listedSymlinks, totalBytes = 0, nestedRepos = 0
         var truncated = paths.count > maxFiles
 
         for (i, rel) in paths.prefix(maxFiles).enumerated() {
@@ -141,7 +183,8 @@ enum Packer {
             guard let attrs = try? fm.attributesOfItem(atPath: url.path) else { continue }   // deleted but still tracked
             let type = attrs[.type] as? FileAttributeType
             if type == .typeSymbolicLink { symlinks += 1; continue }
-            guard type == .typeRegular else { continue }                                      // submodules, sockets…
+            if type == .typeDirectory { nestedRepos += 1; continue }                           // nested repo / submodule
+            guard type == .typeRegular else { continue }                                      // sockets…
             let size = (attrs[.size] as? NSNumber)?.intValue ?? 0
 
             if isSensitive(rel) {
@@ -154,18 +197,19 @@ enum Packer {
             }
             if totalBytes + size > maxTotalBytes { truncated = true; break }
             guard let data = SafeRead.regularFile(at: url.path, maxBytes: maxFileBytes) else { continue }
-            if data.prefix(8_000).contains(0) { skippedBinary += 1; continue }
+            guard let text = SafeRead.text(from: data) else { skippedBinary += 1; continue }
             totalBytes += data.count
 
-            let text = String(decoding: data, as: UTF8.self)
             let name = (rel as NSString).lastPathComponent
             files.append(FileItem(path: rel, size: size, kind: lockfiles.contains(name) ? .lockfile : .text,
                                   tokens: estimateTokens(text), secretCount: SecretRules.scan(text).count))
             contents[rel] = text
         }
-        return Project(root: root, name: root.lastPathComponent, files: files, contents: contents,
-                       usedGitIgnore: usedGit, skippedBinary: skippedBinary, skippedSymlinks: symlinks,
-                       truncated: truncated)
+        var project = Project(root: root, name: root.lastPathComponent, files: files, contents: contents,
+                              usedGitIgnore: usedGit, skippedBinary: skippedBinary, skippedSymlinks: symlinks,
+                              truncated: truncated)
+        project.skippedNestedRepos = nestedRepos
+        return project
     }
 
     /// Rough token estimate (≈4 characters per token for code and English; CJK and other
@@ -175,6 +219,9 @@ enum Packer {
         for u in s.unicodeScalars { if u.isASCII { ascii += 1 } else { other += 1 } }
         return Int((Double(ascii) / 4.0).rounded(.up)) + other
     }
+
+    /// What the pack adds around a file's text: its path (in the tree and the header) and the tags.
+    static func overheadTokens(forPath path: String) -> Int { (2 * path.count + 60 + 3) / 4 }
 
     // MARK: Packing
 
@@ -190,8 +237,10 @@ enum Packer {
         for p in paths {
             guard let raw = project.contents[p] else { continue }
             let (clean, found) = SecretRules.redact(raw) { "[REDACTED \($0.ruleName)]" }
-            redacted += found.count
-            bodies.append((p, clean))
+            // A secret can be in the file name too (ghp_….txt); it would appear twice in the pack.
+            let (shownPath, inName) = SecretRules.redact(p) { "[REDACTED \($0.ruleName)]" }
+            redacted += found.count + inName.count
+            bodies.append((shownPath, clean))
         }
         let tree = renderTree(bodies.map(\.0))
         var out = ""
@@ -199,8 +248,10 @@ enum Packer {
         case .xml:
             out += "<project name=\"\(xmlEscape(project.name))\">\n<file_tree>\n\(tree)</file_tree>\n\n"
             for (p, body) in bodies {
-                // A file that itself contains "</file>" would otherwise end the block early.
-                let safe = body.replacingOccurrences(of: "</file>", with: "<\\/file>")
+                // A file that contains a <file>, </file>, </file_tree> or </project> tag (in any spelling, e.g.
+                // "</file >") could end its block early and forge the next one; a backslash defuses it.
+                let safe = body.replacingOccurrences(of: #"<(/?)(?=(?:file|project)\b|file_tree)"#, with: "<\\\\$1",
+                                                     options: [.regularExpression, .caseInsensitive])
                 out += "<file path=\"\(xmlEscape(p))\">\n\(safe)\(safe.hasSuffix("\n") ? "" : "\n")</file>\n\n"
             }
             out += "</project>\n"
@@ -208,7 +259,9 @@ enum Packer {
             out += "# Project: \(project.name)\n\n## File tree\n\n```text\n\(tree)```\n\n## Files\n\n"
             for (p, body) in bodies {
                 let fence = String(repeating: "`", count: max(3, longestBacktickRun(body) + 1))
-                out += "### `\(p)`\n\n\(fence)\(language(for: p))\n\(body)\(body.hasSuffix("\n") ? "" : "\n")\(fence)\n\n"
+                let tick = String(repeating: "`", count: longestBacktickRun(p) + 1)
+                let pad = p.hasPrefix("`") || p.hasSuffix("`") ? " " : ""
+                out += "### \(tick)\(pad)\(p)\(pad)\(tick)\n\n\(fence)\(language(for: p))\n\(body)\(body.hasSuffix("\n") ? "" : "\n")\(fence)\n\n"
             }
         }
         return PackResult(text: out, tokens: estimateTokens(out), fileCount: bodies.count, redactedSecrets: redacted)

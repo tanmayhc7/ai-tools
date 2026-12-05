@@ -243,5 +243,34 @@ if GitRunner.isAvailable {
     print("SKIP  git tests (Command Line Tools not installed)")
 }
 
+// MARK: Bug-hunt regressions (4 Dec 2026)
+
+check(!SecretRules.scan("spring.datasource.password=" + "Xk9mP2vL8qRt4Wz7NbYc").isEmpty, "unquoted password=… is detected")
+check(!SecretRules.scan("db:\n  password: " + "Xk9mP2vL8qRt4Wz7NbYc").isEmpty, "YAML password: … is detected")
+check(SecretRules.scan("password=$DATABASE_PASSWORD_FROM_ENV_1").isEmpty, "a password=$VAR reference is not flagged")
+do {   // a cut-off over-long line never leaves a tail that is parsed as a new line
+    var s = LineSplitter(); s.maxLineBytes = 10
+    var lines: [String] = []
+    s.feed(Data(("+" + String(repeating: "a", count: 30)).utf8)) { lines.append($0) }
+    s.feed(Data("+tail-of-the-same-line\n+next line\n".utf8)) { lines.append($0) }
+    s.finish { lines.append($0) }
+    check(lines == ["+aaaaaaaaa", "+next line"], "an over-long line is cut once and its tail is dropped, not read as a new line")
+}
+check(SafeRead.text(from: Data([0xFF, 0xFE]) + "k".data(using: .utf16LittleEndian)!) == "k" && SafeRead.text(from: Data([0x41, 0x00])) == nil,
+      "UTF-16 text is scanned, binary is skipped")
+do {   // the hook's patterns are anchored like the scanner's
+    let pattern = HookInstaller.anchoredPattern
+    func hookHits(_ line: String) -> Bool {
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/grep")
+        p.arguments = ["-qE", "--", pattern]
+        let inPipe = Pipe(); p.standardInput = inPipe; p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+        try! p.run(); inPipe.fileHandleForWriting.write(Data(line.utf8)); try! inPipe.fileHandleForWriting.close(); p.waitUntilExit()
+        return p.terminationStatus == 0
+    }
+    check(!hookHits("+task-scheduler-background-worker-pool-size"), "hook: ordinary kebab-case text isn't a key")
+    check(hookHits("+key = \"" + fake("sk-" + "proj-", "Ab3x", 12) + "\""), "hook: a real key is still caught")
+    check(hookHits("+" + fake("sk-" + "proj-", "Ab3x", 12)), "hook: a key at the start of an added line is caught")
+}
+
 print(failures == 0 ? "\nAll tests passed." : "\n\(failures) test(s) failed.")
 exit(failures == 0 ? 0 : 1)

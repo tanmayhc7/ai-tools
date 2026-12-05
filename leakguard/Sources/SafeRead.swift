@@ -33,4 +33,19 @@ enum SafeRead {
         data.count = total
         return data
     }
+
+    /// The text of a file's bytes, or nil when it is binary. UTF-16 text (it starts with a byte
+    /// order mark and is full of NUL bytes, like Xcode's Localizable.strings) is decoded rather
+    /// than mistaken for binary. Invalid UTF-8 becomes U+FFFD and never crashes.
+    static func text(from data: Data) -> String? {
+        if data.count >= 2 {
+            let b0 = data[data.startIndex], b1 = data[data.startIndex + 1]
+            if (b0 == 0xFF && b1 == 0xFE) || (b0 == 0xFE && b1 == 0xFF) {
+                if let s = String(data: data, encoding: .utf16) { return s }
+            }
+        }
+        if data.prefix(8_000).contains(0) { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
 }
+

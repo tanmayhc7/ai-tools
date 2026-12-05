@@ -575,7 +575,7 @@ let cardNumber = "4111 1111 1111 1111"
 let vaultOnly = "internal-service-token-" + "9f8e7d6c5b4a"
 let leakCorpus: [Conversation] = [
     conv("l1", .chatgpt, "Debugging", [(.user, "my key is \(openaiKey) and it fails"), (.assistant, "Don't share \(openaiKey) publicly; rotate it."), (.user, "ok. my card is \(cardNumber) lol")]),
-    conv("l2", .claude, "More debugging", [(.user, "again: \(openaiKey) and aws \(awsKey)"), (.user, "email me at jane.doe@example.com from 10.20.30.40"), (.user, "token: \(vaultOnly)")]),
+    conv("l2", .claude, "More debugging", [(.user, "again: \(openaiKey) and aws \(awsKey)"), (.user, "email me at jane.doe@example.com from 10.20.30.40"), (.user, "ref: \(vaultOnly)")]),
     conv("l3", .chatgpt, "Clean chat", [(.user, "How do I make bread?"), (.assistant, "Mix flour, water, salt and yeast. Order 4111 1111 1111 1112 is not a card number.")]),
 ]
 do {
@@ -784,6 +784,80 @@ do {   // locking while an import is running
     try await reopened.unlock(password: pw)
     check(reopened.conversations.count == 0 || reopened.conversations.count == 2000, "store: after a lock mid-import the archive is either unchanged or fully updated (\(reopened.conversations.count))")
 }
+
+// MARK: - Bug-hunt regressions (4 Dec 2026)
+
+do {   // password change vs lock
+    let (store, dir, defaults, suite) = tempStore("changepw-race"); defer { UserDefaults().removePersistentDomain(forName: suite) }
+    try await store.create(password: pw)
+    _ = try await store.importExport(from: try exportFolder("cpw", [gptConv("p1", "One"), gptConv("p2", "Two"), claudeConv("p3")]))
+    let task = Task { try await store.changePassword(current: pw, new: "violet harbor quantum pebble 77") }
+    try await Task.sleep(for: .milliseconds(30))
+    store.lock()
+    _ = try? await task.value
+    let reopened = ArchiveStore(directory: dir, defaults: defaults, installSystemHooks: false)
+    var count = -1
+    if (try? await reopened.unlock(password: "violet harbor quantum pebble 77")) != nil { count = reopened.conversations.count }
+    else if (try? await reopened.unlock(password: pw)) != nil { count = reopened.conversations.count }
+    check(count == 3 && store.phase == .locked, "store: locking during a password change never empties the archive", detail: "count=\(count)")
+}
+do {   // delete vs lock, and distinct backups
+    let (store, _, _, suite) = tempStore("delete-race"); defer { UserDefaults().removePersistentDomain(forName: suite) }
+    try await store.create(password: pw)
+    _ = try await store.importExport(from: try exportFolder("dr1", [gptConv("d1", "Alpha"), gptConv("d2", "Beta")]))
+    _ = try await store.importExport(from: try exportFolder("dr2", [gptConv("d3", "Gamma")]))
+    let id = store.conversations[0].id
+    let task = Task { try await store.delete(ids: [id]) }
+    await Task.yield()
+    store.lock()
+    _ = try? await task.value
+    try await Task.sleep(for: .milliseconds(300))
+    check(store.phase == .locked && store.conversations.isEmpty && store.index == nil, "store: locking during a delete leaves nothing decrypted in memory")
+}
+do {
+    let (store, _, _, suite) = tempStore("backups"); defer { UserDefaults().removePersistentDomain(forName: suite) }
+    try await store.create(password: pw)
+    _ = try await store.importExport(from: try exportFolder("bk1", [gptConv("k1", "First")]))
+    _ = try await store.importExport(from: try exportFolder("bk2", [gptConv("k2", "Second")]))
+    try await store.delete(ids: ["chatgpt:k1"])
+    check(store.backupFiles.count == 3, "store: three quick saves keep three distinct backups", detail: "\(store.backupFiles.count)")
+}
+do {   // a crafted header can't crash the app
+    let key = SymmetricKey(size: .bits256)
+    let sealed = try ArchiveCrypto.seal(Data("x".utf8), key: key, salt: Data(repeating: 7, count: 16), iterations: VaultCrypto.minimumIterations)
+    var text = String(decoding: sealed.prefix(200), as: UTF8.self)
+    let range = text.range(of: #""plainLength":1"#)
+    check(range != nil, "archive: test header found")
+    if let range {
+        text.replaceSubrange(range, with: #""plainLength":9223372036854775807"#)
+        let head = Data(text.utf8)
+        let newline = head.firstIndex(of: 0x0A)!
+        let file = head[..<newline] + Data([0x0A]) + Data(count: 64)
+        var threw = false
+        do { _ = try ArchiveCrypto.parseHeader(Data(file)) } catch { threw = true }
+        check(threw, "archive: a header claiming an absurd length is refused, not overflowed")
+    }
+}
+do {   // import side
+    let zipFile = try makeZip("cancel.zip", files: [("conversations.json", try jsonData((0..<30).map { gptConv("z\($0)", "Z \($0)") }))])
+    let (report, _) = collect(zipFile, cancelAfter: 2)
+    check(report.cancelled, "import: cancelling a zip import is reported as cancelled")
+    let twoNotes = [["name": "Notes", "messages": [["sender": "human", "text": "first topic"]]],
+                    ["name": "Notes", "messages": [["sender": "human", "text": "something else entirely"]]]]
+    let f = work.appendingPathComponent("noids.json"); try JSONSerialization.data(withJSONObject: twoNotes).write(to: f)
+    let (_, got) = collect(f)
+    check(got.count == 2 && Set(got.map(\.id)).count == 2, "import: two untitled conversations without ids keep separate ids", detail: "\(got.map(\.id))")
+    check(TextCleaning.oneLine("\u{1F469}\u{200D}\u{1F4BB} dev", maxLength: 40).unicodeScalars.contains("\u{200D}")
+          && TextCleaning.oneLine("می\u{200C}خواهم", maxLength: 40).unicodeScalars.contains("\u{200C}"), "titles keep the joiners emoji and Persian need")
+    var limits = ImportLimits(); limits.maxConversations = 2
+    let exactly = work.appendingPathComponent("exact.json")
+    try jsonData([gptConv("l1", "A"), gptConv("l2", "B")]).write(to: exactly)
+    check(!collect(exactly, limits: limits).0.warnings.contains { $0.hasPrefix("Stopped at") }, "import: no 'stopped at N' warning when nothing was dropped")
+    let over = work.appendingPathComponent("over.json")
+    try jsonData([gptConv("m1", "A"), gptConv("m2", "B"), gptConv("m3", "C")]).write(to: over)
+    check(collect(over, limits: limits).0.warnings.filter { $0.hasPrefix("Stopped at") }.count == 1, "import: the 'stopped at N' warning appears once")
+}
+check(LeakScanner.maskIP("2001:db8:85a3:0:0:8a2e:370:7334") == "2001:••••" && LeakScanner.maskIP("10.20.30.40") == "10.20.•.•", "leak scan: IPv6 addresses are masked too")
 
 print(failures == 0 ? "\nAll chatkeep tests passed." : "\n\(failures) chatkeep test(s) failed.")
 exit(failures == 0 ? 0 : 1)

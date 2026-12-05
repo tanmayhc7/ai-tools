@@ -86,7 +86,11 @@ struct RedactionMap: Sendable {
         case .secret: return "secret|" + trimmed                                    // exact
         case .card, .iban, .phone, .idNumber:
             return category.rawValue + "|" + trimmed.filter { $0.isLetter || $0.isNumber }.uppercased()
-        default: return category.rawValue + "|" + trimmed.lowercased()
+        default:
+            // Same placeholder for composed/decomposed accents and for line breaks, double spaces
+            // or non-breaking spaces between the words of a name or term.
+            let words = trimmed.precomposedStringWithCanonicalMapping.split(whereSeparator: { $0.isWhitespace })
+            return category.rawValue + "|" + words.joined(separator: " ").lowercased()
         }
     }
 
@@ -101,6 +105,7 @@ struct RedactionMap: Sendable {
             n += 1
             key = "\(category.prefix)_\(n)"
         } while byKey[key] != nil || text.range(of: key, options: .caseInsensitive) != nil
+            || text.range(of: "\(category.prefix)_0+\(n)(?![0-9])", options: [.regularExpression, .caseInsensitive]) != nil
         counters[category.prefix] = n
         let p = Placeholder(key: key, category: category, original: value)
         byKey[key] = p
@@ -144,9 +149,9 @@ enum RedactionEngine {
     private static func re(_ p: String, _ o: NSRegularExpression.Options = []) -> NSRegularExpression {
         try! NSRegularExpression(pattern: p, options: o)
     }
-    private static let emailRE = re(#"(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9\-]{1,63}(?:\.[A-Za-z0-9\-]{1,63}){0,8}\.[A-Za-z]{2,24}(?![A-Za-z0-9])"#)
+    private static let emailRE = re(#"(?<![\p{L}\p{N}._%+\-])[\p{L}\p{N}._%+\-]{1,64}@[\p{L}\p{N}\-]{1,63}(?:\.[\p{L}\p{N}\-]{1,63}){0,8}\.\p{L}{2,24}(?![\p{L}\p{N}])"#)
     private static let cardRE = re(#"(?<![\d\-])(?:\d[ \-]?){12,18}\d(?![\d\-])"#)
-    private static let ibanRE = re(#"(?<![A-Z0-9])[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?(?![A-Z0-9])"#)
+    private static let ibanRE = re(#"(?<![A-Za-z0-9])[A-Za-z]{2}\d{2}(?: ?[A-Za-z0-9]{4}){2,7}(?: ?[A-Za-z0-9]{1,4})?(?![A-Za-z0-9])"#)
     private static let ssnRE = re(#"(?<![\d\-])(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}(?![\d\-])"#)
     private static let ipv4RE = re(#"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\d.])"#)
     private static let ipv6FullRE = re(#"(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}(?![0-9a-fA-F:])"#)
@@ -167,6 +172,30 @@ enum RedactionEngine {
             if i % 2 == 1 { let x = d * 2; sum += x > 9 ? x - 9 : x } else { sum += d }
         }
         return sum % 10 == 0
+    }
+
+    /// The card number inside a run of digits. Usually the whole run; but "4111 1111 1111 1111 123"
+    /// (a card followed by its CVV) fails the checksum as a whole, so shorter pieces that start and
+    /// end on a group boundary are tried too, longest first.
+    private static func cardRanges(in range: Range<String.Index>, of text: String) -> [Range<String.Index>] {
+        if luhnValid(String(text[range])) { return [range] }
+        let chars = Array(text[range].indices)
+        var starts: [String.Index] = [range.lowerBound]
+        var ends: [String.Index] = [range.upperBound]
+        for (i, idx) in chars.enumerated() where !text[idx].isNumber {
+            if i + 1 < chars.count { starts.append(chars[i + 1]) }
+            ends.append(idx)
+        }
+        var best: Range<String.Index>?
+        for a in starts {
+            for b in ends where a < b {
+                let sub = a..<b
+                let digits = text[sub].filter(\.isNumber).count
+                guard (13...19).contains(digits), luhnValid(String(text[sub])) else { continue }
+                if best == nil || text[sub].count > text[best!].count { best = sub }
+            }
+        }
+        return best.map { [$0] } ?? []
     }
 
     static func ibanValid(_ s: String) -> Bool {
@@ -201,7 +230,7 @@ enum RedactionEngine {
             }
         }
         if on.contains(.email) { regexMatches(emailRE, in: text).forEach { add($0, .email) } }
-        if on.contains(.card) { regexMatches(cardRE, in: text).filter { luhnValid(String(text[$0])) }.forEach { add($0, .card) } }
+        if on.contains(.card) { regexMatches(cardRE, in: text).flatMap { cardRanges(in: $0, of: text) }.forEach { add($0, .card) } }
         if on.contains(.iban) { regexMatches(ibanRE, in: text).filter { ibanValid(String(text[$0])) }.forEach { add($0, .iban) } }
         if on.contains(.idNumber) { regexMatches(ssnRE, in: text).forEach { add($0, .idNumber) } }
         if on.contains(.ip) {
@@ -249,7 +278,7 @@ enum RedactionEngine {
             found.removeAll { settings.keep.contains(RedactionMap.normalize($0.value, $0.category)) }
         }
 
-        var accepted = resolveOverlaps(found)
+        var accepted = resolveOverlaps(found, in: text)
 
         // A name the tagger spotted once must be hidden everywhere it appears — and for
         // "Sarah Connor", so must a later "Connor" on its own.
@@ -265,28 +294,61 @@ enum RedactionEngine {
                 variants += value.split(whereSeparator: { $0.isWhitespace })
                     .map(String.init).filter { $0.count >= 3 && ($0.first?.isUppercase ?? false) }
             }
-            for v in Set(variants) where !settings.keep.contains(RedactionMap.normalize(v, category)) {
+            variants += variants.flatMap { [$0.precomposedStringWithCanonicalMapping, $0.decomposedStringWithCanonicalMapping] }
+            // Deduplicate on the raw bytes: Swift treats "é" and "e + ́" as equal strings, which would
+            // throw away the spelling the text actually uses.
+            var seenBytes = Set<[UInt8]>()
+            let spellings = variants.filter { seenBytes.insert(Array($0.utf8)).inserted }
+            for v in spellings where !settings.keep.contains(RedactionMap.normalize(v, category)) {
                 for r in wholeWordRanges(of: v, in: text, caseInsensitive: category == .custom) {
                     extra.append(Detection(range: r, category: category, value: String(text[r])))
                 }
             }
         }
-        if !extra.isEmpty { accepted = resolveOverlaps(accepted + extra) }
+        if !extra.isEmpty { accepted = resolveOverlaps(accepted + extra, in: text) }
         return accepted
     }
 
-    /// Higher-priority category wins; within a category, the longer match wins.
-    private static func resolveOverlaps(_ detections: [Detection]) -> [Detection] {
+    /// Higher-priority category wins; within a category, the longer match wins. A lower-priority
+    /// detection that overlaps a winner but sticks out past it is not dropped: the winner grows to
+    /// cover it, so nothing is left readable (a custom term "acme" inside "jane.roe@acme.com" must
+    /// hide the whole address, not leave "jane.roe@" and ".com" in the clear).
+    /// The text is needed to take the grown span's value.
+    private static func resolveOverlaps(_ detections: [Detection], in text: String) -> [Detection] {
         let sorted = detections.sorted {
             if $0.category.priority != $1.category.priority { return $0.category.priority < $1.category.priority }
             if $0.value.count != $1.value.count { return $0.value.count > $1.value.count }
             return $0.range.lowerBound < $1.range.lowerBound
         }
-        var taken: [Range<String.Index>] = []
         var out: [Detection] = []
-        for d in sorted where !taken.contains(where: { $0.overlaps(d.range) }) {
-            taken.append(d.range)
-            out.append(d)
+        var dropped: [Detection] = []
+        for d in sorted {
+            if out.contains(where: { $0.range.overlaps(d.range) }) { dropped.append(d) } else { out.append(d) }
+        }
+        // Grow winners over the parts of dropped detections that stick out. Growing can make two
+        // winners touch, so merge those too, and repeat until nothing changes.
+        var changed = true
+        var rounds = 0
+        while changed, rounds < 8 {
+            changed = false; rounds += 1
+            for d in dropped {
+                guard let i = out.firstIndex(where: { $0.range.overlaps(d.range) }) else { continue }
+                let w = out[i].range
+                if d.range.lowerBound >= w.lowerBound && d.range.upperBound <= w.upperBound { continue }
+                let union = min(w.lowerBound, d.range.lowerBound)..<max(w.upperBound, d.range.upperBound)
+                out[i] = Detection(range: union, category: out[i].category, value: String(text[union]))
+                changed = true
+            }
+            // Merge winners that now overlap (the higher-priority one keeps its category).
+            var merged: [Detection] = []
+            for w in out.sorted(by: { $0.category.priority < $1.category.priority }) {
+                if let j = merged.firstIndex(where: { $0.range.overlaps(w.range) }) {
+                    let union = min(merged[j].range.lowerBound, w.range.lowerBound)..<max(merged[j].range.upperBound, w.range.upperBound)
+                    merged[j] = Detection(range: union, category: merged[j].category, value: String(text[union]))
+                    changed = true
+                } else { merged.append(w) }
+            }
+            out = merged
         }
         return out.sorted { $0.range.lowerBound < $1.range.lowerBound }
     }
@@ -294,7 +356,11 @@ enum RedactionEngine {
     /// Literal matches not glued to other letters/digits ("Ann" won't match "Annual").
     static func wholeWordRanges(of term: String, in text: String, caseInsensitive: Bool) -> [Range<String.Index>] {
         guard !term.isEmpty else { return [] }
-        let escaped = NSRegularExpression.escapedPattern(for: term)
+        // Line breaks, double spaces and non-breaking spaces (common in PDF text) between the words
+        // of a term still match it.
+        let escaped = term.split(whereSeparator: { $0.isWhitespace })
+            .map { NSRegularExpression.escapedPattern(for: String($0)) }.joined(separator: #"\s+"#)
+        guard !escaped.isEmpty else { return [] }
         let pattern = #"(?<![\p{L}\p{N}_])"# + escaped + #"(?![\p{L}\p{N}_])"#
         guard let regex = try? NSRegularExpression(pattern: pattern, options: caseInsensitive ? [.caseInsensitive] : []) else { return [] }
         return regexMatches(regex, in: text)
@@ -326,7 +392,7 @@ enum RedactionEngine {
     // MARK: Restore
 
     /// Matches "[EMAIL_1]", "[ email_1 ]", markdown-escaped "\[EMAIL\_1\]" and bare "EMAIL_1".
-    private static let tokenRE = re(#"\\?\[\s{0,3}([A-Za-z]{2,10})\\?_(\d{1,6})\s{0,3}\\?\]|(?<![A-Za-z0-9_])([A-Z]{2,10})_(\d{1,6})(?![A-Za-z0-9_])"#)
+    private static let tokenRE = re(#"\\?\[\s{0,3}([A-Za-z]{2,10})(?:\\?_|[ \-])(\d{1,6})\s{0,3}\\?\]|(?<![A-Za-z0-9_])([A-Z]{2,10})_(\d{1,6})(?![A-Za-z0-9_])"#)
 
     /// One left-to-right pass, so a restored value is never itself expanded again.
     static func restore(_ text: String, map: RedactionMap) -> RestoreOutput {

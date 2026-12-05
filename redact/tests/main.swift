@@ -116,5 +116,29 @@ for (name, text) in [("email domain bomb", "a@" + String(repeating: "b.", count:
 let roundTrip = RedactionEngine.restore(RedactionEngine.redact(story, settings: RedactionSettings(), map: &m).text, map: m)
 check(roundTrip.text == story, "redact → restore round-trips exactly")
 
+// MARK: Bug-hunt regressions (4 Dec 2026)
+
+var acme = RedactionSettings(); acme.customTerms = ["acme"]
+check(!redact("Contact jane.roe@acme.com today", acme).0.contains("jane.roe"), "custom term inside an email hides the whole address")
+var jn = RedactionSettings(); jn.customTerms = ["John"]
+check(!redact("Yesterday John Smith signed the lease with the landlord.", jn).0.contains("Smith"), "custom term inside a name hides the whole name")
+var maple = RedactionSettings(); maple.customTerms = ["Maple"]
+check(!redact("Ship it to 742 Maple Avenue, Springfield, IL 62704 by Friday.", maple).0.contains("Springfield"), "custom term inside an address hides the whole address")
+check(!redact("Visa 4111 1111 1111 1111 123 for the booking").0.contains("4111 1111 1111 1111"), "card followed by its CVV is still redacted")
+check(redact("order 4111 1111 1111 1112 123 ok").0.contains("4111 1111 1111 1112"), "…but a non-card number run is still left alone")
+check(!redact("Write to josé@example.com or anna@müller.de please").0.contains("@"), "emails with accents and non-ASCII domains")
+var pf = RedactionSettings(); pf.customTerms = ["Project Falcon"]
+check(!redact("Status of Project\nFalcon and Project  Falcon and Project\u{00A0}Falcon", pf).0.contains("Falcon"), "custom terms match across line breaks, double and non-breaking spaces")
+check(!redact("pay gb82 west 1234 5698 7654 32 today").0.contains("gb82"), "lowercase IBAN")
+check(!redact("Yesterday Jos\u{E9} Garc\u{ED}a met the client. Later Jose\u{301} Garci\u{301}a left.").0.unicodeScalars.contains("\u{301}"), "a name repeated in decomposed accents is also hidden")
+do {
+    let (out, map) = redact("Docs mention [EMAIL_01] as a sample. Real: bob@example.com")
+    let back = RedactionEngine.restore("The sample [EMAIL_01] stays; reply to [EMAIL_1]", map: map)
+    check(!out.contains("[EMAIL_1]") || back.text.contains("[EMAIL_01]"), "a literal [EMAIL_01] in the document is never restored to the real email")
+    let (_, m2) = redact("Mail bob@example.com")
+    let spaced = RedactionEngine.restore("Reply to [EMAIL 1] or [EMAIL-1]", map: m2)
+    check(spaced.restored == 2 && !spaced.text.contains("EMAIL"), "tokens the AI wrote as [EMAIL 1] or [EMAIL-1] are restored")
+}
+
 print(failures == 0 ? "\nAll tests passed." : "\n\(failures) test(s) failed.")
 exit(failures == 0 ? 0 : 1)

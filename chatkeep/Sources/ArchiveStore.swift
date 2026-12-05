@@ -92,7 +92,7 @@ final class ArchiveStore: ObservableObject {
     func create(password: String) async throws {
         guard phase == .setup else { return }
         let (newKey, newSalt, iters) = try await Self.newKey(for: password)
-        try await Self.write(ArchivePayload(conversations: [], deleted: []), key: newKey, salt: newSalt, iterations: iters,
+        try await write(ArchivePayload(conversations: [], deleted: []), key: newKey, salt: newSalt, iterations: iters,
                              to: fileURL, backups: backupsURL)
         key = newKey; salt = newSalt; iterations = iters
         conversations = []; deleted = []
@@ -145,8 +145,11 @@ final class ArchiveStore: ObservableObject {
     private func upgradeKDF(password: String) async throws {
         let generation = lockGeneration
         let (newKey, newSalt, iters) = try await Self.newKey(for: password)
-        guard generation == lockGeneration, phase == .unlocked else { return }
-        try await Self.write(ArchivePayload(conversations: conversations, deleted: Array(deleted)), key: newKey, salt: newSalt,
+        // Only when it's a real improvement (a Mac that calibrates below the threshold would
+        // otherwise re-encrypt and drop the backups on every unlock), and never while an import
+        // or delete is saving (the later write would silently replace the other).
+        guard generation == lockGeneration, phase == .unlocked, iters > iterations, writesInFlight == 0 else { return }
+        try await write(ArchivePayload(conversations: conversations, deleted: Array(deleted)), key: newKey, salt: newSalt,
                              iterations: iters, to: fileURL, backups: backupsURL)
         guard generation == lockGeneration else { return }
         key = newKey; salt = newSalt; iterations = iters
@@ -155,6 +158,7 @@ final class ArchiveStore: ObservableObject {
 
     func changePassword(current: String, new: String) async throws {
         guard phase == .unlocked else { throw VaultError.locked }
+        let generation = lockGeneration
         let url = fileURL
         try await Task.detached(priority: .userInitiated) {
             let file = try Self.readCapped(url)
@@ -163,8 +167,12 @@ final class ArchiveStore: ObservableObject {
             _ = try ArchiveCrypto.open(file, key: k)                   // proves the current password
         }.value
         let (newKey, newSalt, iters) = try await Self.newKey(for: new)
-        try await Self.write(ArchivePayload(conversations: conversations, deleted: Array(deleted)), key: newKey, salt: newSalt,
+        // Locked meanwhile (sleep, screen lock, quit)? The conversations in memory are gone, so
+        // saving now would replace the archive with an empty one. Leave everything as it was.
+        guard generation == lockGeneration, phase == .unlocked, key != nil else { throw VaultError.locked }
+        try await write(ArchivePayload(conversations: conversations, deleted: Array(deleted)), key: newKey, salt: newSalt,
                              iterations: iters, to: fileURL, backups: nil)
+        guard generation == lockGeneration else { throw VaultError.locked }
         key = newKey; salt = newSalt; iterations = iters
         try? FileManager.default.removeItem(at: backupsURL)           // old backups still open with the old password
     }
@@ -211,7 +219,7 @@ final class ArchiveStore: ObservableObject {
         importProgress = "Encrypting and saving…"
         let sortedList = Self.sorted(merged)
         guard let key else { throw VaultError.locked }
-        try await Self.write(ArchivePayload(conversations: sortedList, deleted: Array(deleted)), key: key, salt: salt,
+        try await write(ArchivePayload(conversations: sortedList, deleted: Array(deleted)), key: key, salt: salt,
                              iterations: iterations, to: fileURL, backups: backupsURL)
         guard generation == lockGeneration else { throw VaultError.locked }
         conversations = sortedList
@@ -241,10 +249,12 @@ final class ArchiveStore: ObservableObject {
 
     func delete(ids: Set<String>) async throws {
         guard phase == .unlocked, let key, !ids.isEmpty else { return }
+        let generation = lockGeneration
         let remaining = conversations.filter { !ids.contains($0.id) }
         let tombstones = deleted.union(ids)
-        try await Self.write(ArchivePayload(conversations: remaining, deleted: Array(tombstones)), key: key, salt: salt,
+        try await write(ArchivePayload(conversations: remaining, deleted: Array(tombstones)), key: key, salt: salt,
                              iterations: iterations, to: fileURL, backups: backupsURL)
+        guard generation == lockGeneration else { return }            // locked meanwhile: keep nothing in memory
         conversations = remaining
         deleted = tombstones
         rebuildIndex()
@@ -314,6 +324,16 @@ final class ArchiveStore: ObservableObject {
 
     /// Encrypts and replaces the archive file. The result is decrypted again and checked before it
     /// replaces anything, so a good archive is never swapped for one that can't be read back.
+    /// Saves in progress (import, delete, password change), so the KDF upgrade never races one.
+    private var writesInFlight = 0
+
+    private func write(_ payload: ArchivePayload, key: SymmetricKey, salt: Data, iterations: UInt32,
+                       to url: URL, backups: URL?) async throws {
+        writesInFlight += 1
+        defer { writesInFlight -= 1 }
+        try await Self.write(payload, key: key, salt: salt, iterations: iterations, to: url, backups: backups)
+    }
+
     private static func write(_ payload: ArchivePayload, key: SymmetricKey, salt: Data, iterations: UInt32,
                               to url: URL, backups: URL?) async throws {
         try await Task.detached(priority: .userInitiated) {
@@ -331,9 +351,16 @@ final class ArchiveStore: ObservableObject {
         let fm = FileManager.default
         guard fm.fileExists(atPath: file.path) else { return }
         try ensureDirectory(backups)
-        let f = ISO8601DateFormatter(); f.formatOptions = [.withFullDate, .withTime, .withDashSeparatorInDate]
-        let dest = backups.appendingPathComponent("archive-\(f.string(from: Date())).chatkeep")
-        try? fm.removeItem(at: dest)
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withFullDate, .withTime, .withDashSeparatorInDate, .withFractionalSeconds]
+        // Milliseconds, and if a backup already has that name the time moves on by a millisecond,
+        // so one save never replaces the backup another just made (and names still sort by age).
+        var when = Date()
+        var dest = backups.appendingPathComponent("archive-\(f.string(from: when)).chatkeep")
+        while fm.fileExists(atPath: dest.path) {
+            when = when.addingTimeInterval(0.001)
+            dest = backups.appendingPathComponent("archive-\(f.string(from: when)).chatkeep")
+        }
         try fm.copyItem(at: file, to: dest)
         try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dest.path)
         let all = ((try? fm.contentsOfDirectory(at: backups, includingPropertiesForKeys: nil)) ?? [])

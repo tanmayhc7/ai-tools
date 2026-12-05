@@ -49,7 +49,9 @@ enum ArchiveCrypto {
         guard header.format == format, header.kdf == kdfName, header.cipher == cipherName,
               header.iterations >= VaultCrypto.minimumIterations, header.iterations <= VaultCrypto.maximumIterations,
               (1024...(64 << 20)).contains(header.chunkSize),
-              header.plainLength >= 0, header.chunks >= 1,
+              // Bounded by the file itself before any arithmetic: a crafted length must not overflow
+              // (which would crash the app on every unlock) or make us reserve huge buffers.
+              header.plainLength >= 0, header.plainLength <= file.count, header.chunks >= 1, header.chunks <= file.count,
               header.chunks == max(1, (header.plainLength + header.chunkSize - 1) / header.chunkSize),
               let salt = Data(base64Encoded: header.salt), salt.count >= 16 else { throw VaultError.unsupportedFormat }
         return (header, Data(headerBytes), newline + 1 - file.startIndex)
