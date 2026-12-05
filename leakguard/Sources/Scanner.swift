@@ -135,11 +135,10 @@ enum Scanner {
             guard let data = SafeRead.regularFile(at: root.appendingPathComponent(rel).path, maxBytes: maxFileBytes) else {
                 summary.skippedUnreadable += 1; continue
             }
-            if isBinary(data) { summary.skippedBinary += 1; continue }
+            guard let text = SafeRead.text(from: data) else { summary.skippedBinary += 1; continue }
 
             summary.filesScanned += 1
             if summary.filesScanned % 25 == 0 { progress(summary.filesScanned, rel) }
-            let text = String(decoding: data, as: UTF8.self)   // invalid UTF-8 becomes U+FFFD, never crashes
             scanText(text, file: rel, source: .workingCopy, firstLine: 1, vault: vault, into: &findings)
         }
     }
@@ -200,8 +199,11 @@ enum Scanner {
 
         do {
             try GitRunner.stream(
-                ["log", "--all", "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv",
-                 "--no-renames", "--format=%x01%H %ad", "--date=short"],
+                // --diff-merges=first-parent: merge commits (and `git stash`, which is one) print no patch
+                // otherwise, so a key added while resolving a conflict would never be seen.
+                // --text: a .gitattributes `-diff`/`binary` entry must not hide a file's lines.
+                ["log", "--all", "-p", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--text",
+                 "--diff-merges=first-parent", "--no-renames", "--format=%x01%H %ad", "--date=short"],
                 in: repo, timeout: historyTimeout, isCancelled: { cancel.isCancelled }
             ) { chunk in
                 splitter.feed(chunk, handle)

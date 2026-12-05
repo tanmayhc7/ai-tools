@@ -133,9 +133,20 @@ final class ScanModel: ObservableObject {
     func installHook() { hookAction { try HookInstaller.install(repo: $0) } }
     func removeHook() { hookAction { try HookInstaller.uninstall(repo: $0) } }
 
-    private func hookAction(_ action: (URL) throws -> Void) {
+    /// Runs git a few times, so it stays off the main thread (a slow disk must not freeze the window).
+    private func hookAction(_ action: @escaping @Sendable (URL) throws -> Void) {
         guard let repoRoot else { return }
-        do { try action(repoRoot) } catch { errorMessage = error.localizedDescription }
-        hookStatus = HookInstaller.status(repo: repoRoot)
+        Task.detached(priority: .userInitiated) { [weak self] in
+            var failure: String?
+            do { try action(repoRoot) } catch { failure = error.localizedDescription }
+            let status = HookInstaller.status(repo: repoRoot)
+            let message = failure
+            await self?.hookActionFinished(message: message, status: status)
+        }
+    }
+
+    private func hookActionFinished(message: String?, status: HookInstaller.Status) {
+        if let message { errorMessage = message }
+        hookStatus = status
     }
 }

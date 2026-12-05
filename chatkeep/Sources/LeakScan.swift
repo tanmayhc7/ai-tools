@@ -133,7 +133,7 @@ enum LeakScanner {
                         case .iban: add(.financial, "Bank account (IBAN)", d.value, masked: String(d.value.prefix(4)) + "••••" + d.value.suffix(4))
                         case .idNumber: add(.financial, "ID number (SSN)", d.value, masked: "•••-••-" + d.value.suffix(4))
                         case .email: add(.email, "Email address", d.value, masked: maskEmail(d.value))
-                        case .ip: add(.network, "IP address", d.value, masked: d.value.split(separator: ".").prefix(2).joined(separator: ".") + ".•.•")
+                        case .ip: add(.network, "IP address", d.value, masked: maskIP(d.value))
                         default: break
                         }
                     }
@@ -148,6 +148,12 @@ enum LeakScanner {
         }
         progress(conversations.count, conversations.count)
         return report
+    }
+
+    /// IPv4 keeps its first two parts; IPv6 keeps its first group. The rest is hidden either way.
+    static func maskIP(_ ip: String) -> String {
+        if ip.contains(":") { return (ip.split(separator: ":").first.map(String.init) ?? "") + ":••••" }
+        return ip.split(separator: ".").prefix(2).joined(separator: ".") + ".•.•"
     }
 
     private static func maskEmail(_ e: String) -> String {

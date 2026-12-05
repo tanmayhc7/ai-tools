@@ -36,6 +36,13 @@ enum GitRunner {
         "-c", "gpg.ssh.program=/usr/bin/false",
         "-c", "gpg.x509.program=/usr/bin/false",
         "-c", "core.untrackedCache=false",
+        // Settings a repo or user can have that change what `git log -p` prints; pinned so scans
+        // behave the same everywhere: root commits are shown, and paths always carry a/ and b/.
+        "-c", "log.showRoot=true",
+        "-c", "diff.noprefix=false",
+        "-c", "diff.srcPrefix=a/",
+        "-c", "diff.dstPrefix=b/",
+        "-c", "diff.mnemonicPrefix=false",
     ]
 
     private static func makeProcess(_ args: [String], in dir: URL) -> Process {
@@ -139,10 +146,20 @@ private final class TimeoutState: @unchecked Sendable {
 /// Splits a byte stream into lines without loading the whole stream.
 struct LineSplitter {
     private var buffer = Data()
-    /// Lines longer than this are truncated (protects against minified one-line blobs).
-    var maxLineBytes = 2 * 1024 * 1024
+    /// Lines longer than this are cut off (protects against huge one-line blobs). Large enough for
+    /// minified bundles; SecretRules scans very long texts in windows.
+    var maxLineBytes = 16 * 1024 * 1024
+    /// After an over-long line was cut, the rest of it is thrown away up to the next newline, so
+    /// the tail is never mistaken for a new line of its own (e.g. a fake "+" added line).
+    private var skippingToNewline = false
 
     mutating func feed(_ chunk: Data, _ onLine: (String) -> Void) {
+        var chunk = chunk
+        if skippingToNewline {
+            guard let nl = chunk.firstIndex(of: 0x0A) else { return }
+            chunk = Data(chunk[chunk.index(after: nl)...])
+            skippingToNewline = false
+        }
         buffer.append(chunk)
         var start = buffer.startIndex
         while let nl = buffer[start...].firstIndex(of: 0x0A) {
@@ -153,6 +170,7 @@ struct LineSplitter {
         if buffer.count > maxLineBytes {
             onLine(String(decoding: buffer.prefix(maxLineBytes), as: UTF8.self))
             buffer.removeAll(keepingCapacity: true)
+            skippingToNewline = true
         }
     }
 

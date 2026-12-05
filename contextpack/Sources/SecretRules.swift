@@ -57,6 +57,12 @@ enum SecretRules {
         rule("generic", "Possible secret",
              #"(?i)(?:api[_\-]?key|apikey|secret|token|passwd|password|access[_\-]?key|client[_\-]?secret|auth[_\-]?key)[A-Za-z0-9_\-]{0,30}["']?\s{0,5}[:=]\s{0,5}["']([^"'\s]{16,200})["']"#,
              group: 1, entropy: true),
+        // The same names with the value NOT in quotes: `password=...` (.properties, .env, shell) and
+        // `password: ...` (YAML). Needs the same "looks random" check, and skips values that are
+        // references or code (`$VAR`, `${...}`, `<placeholder>`, `os.getenv(...)`).
+        rule("generic-unquoted", "Possible secret",
+             #"(?i)(?:api[_\-]?key|apikey|secret|token|passwd|password|access[_\-]?key|client[_\-]?secret|auth[_\-]?key)[A-Za-z0-9_\-.]{0,30}[ \t]{0,5}[:=][ \t]{0,5}([^\s"'`#,;(){}<>$%\[\]]{16,200})"#,
+             group: 1, entropy: true),
     ]
 
     /// Texts larger than this are scanned in overlapping windows, so one huge minified line

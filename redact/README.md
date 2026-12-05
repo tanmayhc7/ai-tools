@@ -13,7 +13,7 @@
 <!-- badges -->
 <p align="center">
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-0A84FF?style=flat-square&logo=apple&logoColor=white">
-  <img alt="49 automated tests" src="https://img.shields.io/badge/automated%20tests-49-2EA043?style=flat-square">
+  <img alt="60 automated tests" src="https://img.shields.io/badge/automated%20tests-60-2EA043?style=flat-square">
   <img alt="Network code: none" src="https://img.shields.io/badge/network%20code-none-D29922?style=flat-square">
   <img alt="name detection: on--device" src="https://img.shields.io/badge/name%20detection-on--device-BE123C?style=flat-square">
 </p>
@@ -83,7 +83,7 @@ open build/Redact.app
 
 To install it: `cp -R build/Redact.app /Applications/`
 
-The build runs 49 self-tests first; every line should say `PASS`.
+The build runs 60 self-tests first; every line should say `PASS`.
 
 ## Robustness and privacy
 
@@ -155,7 +155,7 @@ redact/
 │   ├── RedactApp.swift        App state, file loading, clipboard
 │   ├── RedactViews.swift      Interface
 │   └── Local.swift            Lets SwiftUI build without full Xcode
-├── tests/main.swift           49 tests, including hostile inputs
+├── tests/main.swift           60 tests, including hostile inputs
 └── tools/make_icon.swift
 ```
 

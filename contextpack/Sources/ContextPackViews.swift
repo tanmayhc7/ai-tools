@@ -229,6 +229,7 @@ struct PackPanel: View {
             VStack(alignment: .leading, spacing: 4) {
                 if sensitive > 0 { note("\(sensitive) credential file\(sensitive == 1 ? "" : "s") (like .env) excluded", "lock.fill") }
                 if p.skippedBinary > 0 { note("\(p.skippedBinary) binary files skipped", "photo") }
+                if p.skippedNestedRepos > 0 { note("\(p.skippedNestedRepos) nested repositor\(p.skippedNestedRepos == 1 ? "y" : "ies") not included", "folder.badge.questionmark") }
                 if p.skippedSymlinks > 0 { note("\(p.skippedSymlinks) symlinks not followed", "link") }
                 if p.truncated { note("Very large project: only the first \(Packer.maxFiles.formatted()) files were read", "exclamationmark.triangle") }
             }

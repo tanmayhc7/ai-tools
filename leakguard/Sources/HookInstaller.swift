@@ -43,15 +43,22 @@ enum HookInstaller {
         #"-----BEGIN [A-Z0-9 ]*PRIVATE KEY"#,
     ].joined(separator: "|")
 
+    /// The patterns, anchored the way SecretRules anchors them (`\b`): a key must not start or end
+    /// inside a longer word, so "task-scheduler-…" isn't mistaken for "sk-…".
+    static var anchoredPattern: String { "(^|[^A-Za-z0-9_])(\(pattern))($|[^A-Za-z0-9_])" }
+
     static var script: String {
         """
         #!/bin/bash
         \(marker) — blocks commits that add API keys or private keys.
         # Remove it from LeakGuard, or delete this file. Bypass once: git commit --no-verify
-        PATTERN='\(pattern)'
+        PATTERN='\(anchoredPattern)'
+        # File names are literal paths here, never git pathspecs (":config.py" would otherwise be
+        # read as a pathspec magic and match nothing).
+        export GIT_LITERAL_PATHSPECS=1
         found=0
         while IFS= read -r -d '' file; do
-          if git diff --cached -U0 --no-color --no-ext-diff --no-textconv -- "$file" \\
+          if git diff --cached -U0 --no-color --no-ext-diff --no-textconv --text -- "$file" \\
                | grep -E '^\\+' | grep -vE '^\\+\\+\\+ ' | grep -qE -- "$PATTERN"; then
             if [ $found -eq 0 ]; then
               echo "✗ LeakGuard blocked this commit. It adds what looks like a secret in:" >&2

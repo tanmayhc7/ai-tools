@@ -12,7 +12,7 @@
 <!-- badges -->
 <p align="center">
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-0A84FF?style=flat-square&logo=apple&logoColor=white">
-  <img alt="210 automated tests" src="https://img.shields.io/badge/automated%20tests-210-2EA043?style=flat-square">
+  <img alt="221 automated tests" src="https://img.shields.io/badge/automated%20tests-221-2EA043?style=flat-square">
   <img alt="Network code: none" src="https://img.shields.io/badge/network%20code-none-D29922?style=flat-square">
   <img alt="search: offline and encrypted" src="https://img.shields.io/badge/search-offline%20and%20encrypted-9333EA?style=flat-square">
 </p>
@@ -67,7 +67,7 @@ open build/ChatKeep.app
 
 To install it: `cp -R build/ChatKeep.app /Applications/`
 
-The build runs 210 self-tests first; every line should say `PASS`.
+The build runs 221 self-tests first; every line should say `PASS`.
 
 ## Getting your data out of ChatGPT and Claude
 
@@ -222,7 +222,7 @@ chatkeep/
 │   ├── BrowserModel.swift       Search box, filters and selection
 │   ├── *Views.swift, ChatKeepApp.swift   Screens and app entry point
 │   └── (shared with the other tools: SecretRules, RedactionEngine, VaultCrypto, VaultReader, PasswordPolicy, Local)
-├── tests/main.swift             177 engine tests
+├── tests/main.swift             188 engine tests
 ├── tests/integration/main.swift 33 tests of the real app model
 └── tools/make_icon.swift        Draws the app icon
 ```

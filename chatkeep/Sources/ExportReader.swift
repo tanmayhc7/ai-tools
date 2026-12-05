@@ -30,9 +30,27 @@ enum ExportReader {
     static func read(_ url: URL, limits: ImportLimits = ImportLimits(),
                      isCancelled: @escaping () -> Bool = { false },
                      progress: @escaping (String) -> Void = { _ in },
-                     onConversation: @escaping (Conversation) -> Void) -> ImportReport {
+                     onConversation deliver: @escaping (Conversation) -> Void) -> ImportReport {
+        // Conversations without an id of their own get one made from title and date. Two different
+        // untitled chats can share it, and the archive merges by id, so the second would silently
+        // replace the first. Only on such a clash within one import, the later one gets a suffix
+        // taken from its content (ids already saved are never changed).
+        var generated: [String: String] = [:]
+        let onConversation: (Conversation) -> Void = { c in
+            var c = c
+            if c.originalID.hasPrefix("gen-") {
+                let fingerprint = ChatImporters.stableID(c.messages.prefix(3).map(\.text).joined(separator: "\u{1E}"))
+                if let seen = generated[c.id], seen != fingerprint {
+                    c.id += "-" + fingerprint.dropFirst(4).prefix(8)
+                } else {
+                    generated[c.id] = fingerprint
+                }
+            }
+            deliver(c)
+        }
         var report = ImportReport()
         var count = 0
+        var droppedAtLimit = false
 
         /// One JSON document, delivered in chunks.
         func process(name: String, feeding: ((UnsafeRawBufferPointer) throws -> Void) throws -> Void) {
@@ -42,7 +60,7 @@ enum ExportReader {
                 try feeding { chunk in
                     if isCancelled() { throw CancellationError() }
                     try splitter.feed(chunk) { element in
-                        guard count < limits.maxConversations else { return }
+                        guard count < limits.maxConversations else { droppedAtLimit = true; return }
                         handle(element, &report, &count, &readThisFile, limits, onConversation)
                     }
                 }
@@ -54,11 +72,14 @@ enum ExportReader {
             } catch {
                 report.warnings.append("\(name): \(error.localizedDescription)")
             }
+            // A zip stream stops quietly when cancelled (it returns instead of throwing), so
+            // check here too. Otherwise a cancelled import looks like a cut-off file and the
+            // conversations read so far get saved.
+            if isCancelled() { report.cancelled = true }
             let summary = splitter.finish()
             report.oversized += summary.oversized
             if summary.truncated { report.truncatedFiles.append(name) }
             report.filesRead.append(name)
-            if count >= limits.maxConversations { report.warnings.append("Stopped at \(limits.maxConversations) conversations.") }
             progress("\(name): \(readThisFile) conversations")
         }
 
@@ -91,6 +112,8 @@ enum ExportReader {
         } else {
             process(name: url.lastPathComponent) { sink in try streamFile(url.path, followSymlinks: true, sink: sink) }
         }
+
+        if droppedAtLimit { report.warnings.append("Stopped at \(limits.maxConversations) conversations.") }
 
         if report.fatalError == nil, !report.cancelled, report.total == 0 {
             report.fatalError = report.warnings.isEmpty && report.truncatedFiles.isEmpty

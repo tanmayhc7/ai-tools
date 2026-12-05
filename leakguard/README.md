@@ -12,7 +12,7 @@
 <!-- badges -->
 <p align="center">
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-0A84FF?style=flat-square&logo=apple&logoColor=white">
-  <img alt="67 automated tests" src="https://img.shields.io/badge/automated%20tests-67-2EA043?style=flat-square">
+  <img alt="75 automated tests" src="https://img.shields.io/badge/automated%20tests-75-2EA043?style=flat-square">
   <img alt="Network code: none" src="https://img.shields.io/badge/network%20code-none-D29922?style=flat-square">
   <img alt="scans: files %2B git history" src="https://img.shields.io/badge/scans-files%20%2B%20git%20history-0F766E?style=flat-square">
 </p>
@@ -64,7 +64,7 @@ git clone https://github.com/tanmayhc7/ai-tools.git
 cd ai-tools/leakguard && ./build.sh
 ```
 
-The script draws the icon, runs 67 self-tests (every line should say `PASS`), and builds `build/LeakGuard.app`.
+The script draws the icon, runs 75 self-tests (every line should say `PASS`), and builds `build/LeakGuard.app`.
 
 **3. Open it, or install it in Applications:**
 
@@ -183,7 +183,7 @@ leakguard/
 │   ├── LeakGuardApp.swift   App state
 │   ├── LeakGuardViews.swift Interface
 │   └── Local.swift          Lets SwiftUI build without full Xcode
-├── tests/main.swift         67 tests, including booby-trapped repos
+├── tests/main.swift         75 tests, including booby-trapped repos
 └── tools/make_icon.swift    Draws the app icon
 ```
 

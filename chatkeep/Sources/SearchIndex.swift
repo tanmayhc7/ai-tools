@@ -201,6 +201,9 @@ final class SearchIndex: @unchecked Sendable {
         }
         if let s = q.source { add("m.src = ?", .int(s == .chatgpt ? 0 : 1)) }
         if let r = q.role { add("m.role = ?", .int(Self.roleCode(r))) }
+        // A message with no date anywhere is stored as 0; with a date filter on, it can't be
+        // placed in the range, so it's left out (the same as the short-term search below).
+        if q.from != nil || q.to != nil { add("m.t > ?", .double(0)) }
         if let f = q.from { add("m.t >= ?", .double(f.timeIntervalSince1970)) }
         if let t = q.to { add("m.t <= ?", .double(t.timeIntervalSince1970)) }
         next += 1
@@ -231,8 +234,9 @@ final class SearchIndex: @unchecked Sendable {
             for (mi, m) in c.messages.enumerated() where !m.text.isEmpty {
                 if let r = q.role, m.role != r { continue }
                 let t = m.time ?? fallback
-                if let f = q.from, (t ?? .distantPast) < f { continue }
-                if let to = q.to, (t ?? .distantFuture) > to { continue }
+                if q.from != nil || q.to != nil, t == nil { continue }
+                if let f = q.from, let t, t < f { continue }
+                if let to = q.to, let t, t > to { continue }
                 rows.append((ci, mi))
             }
         }

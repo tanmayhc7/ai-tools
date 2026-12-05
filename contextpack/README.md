@@ -12,7 +12,7 @@
 <!-- badges -->
 <p align="center">
   <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-0A84FF?style=flat-square&logo=apple&logoColor=white">
-  <img alt="54 automated tests" src="https://img.shields.io/badge/automated%20tests-54-2EA043?style=flat-square">
+  <img alt="69 automated tests" src="https://img.shields.io/badge/automated%20tests-69-2EA043?style=flat-square">
   <img alt="Network code: none" src="https://img.shields.io/badge/network%20code-none-D29922?style=flat-square">
   <img alt="secrets: auto--redacted" src="https://img.shields.io/badge/secrets-auto--redacted-D97706?style=flat-square">
 </p>
@@ -84,7 +84,7 @@ open build/ContextPack.app
 
 To install it: `cp -R build/ContextPack.app /Applications/`
 
-The build runs 54 self-tests first; every line should say `PASS`.
+The build runs 69 self-tests first; every line should say `PASS`.
 
 ## Using it
 
@@ -167,7 +167,7 @@ contextpack/
 │   ├── ContextPackApp.swift    App state
 │   ├── ContextPackViews.swift  Interface
 │   └── Local.swift             Lets SwiftUI build without full Xcode
-├── tests/main.swift            54 tests
+├── tests/main.swift            69 tests
 └── tools/make_icon.swift
 ```
 
