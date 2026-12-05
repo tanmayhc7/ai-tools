@@ -206,7 +206,19 @@ cp -R keyvault/build/KeyVault.app /Applications/
 | <img src="assets/icons/chatkeep.png" width="26"> | ChatKeep | `chatkeep/build/ChatKeep.app` |
 | <img src="assets/icons/contextpack.png" width="26"> | ContextPack | `contextpack/build/ContextPack.app` |
 
-Because you built the app on your own Mac, macOS doesn't show an "unidentified developer" warning. If you instead copy a built app to *another* Mac (by AirDrop or zip), macOS will block it the first time: right-click it and choose **Open**, or just build it on that Mac.
+Because you built the app on your own Mac, macOS doesn't show an "unidentified developer" warning. If you instead copy a built app to *another* Mac (by AirDrop or zip), macOS will block it the first time: approve it under **System Settings → Privacy & Security → Open Anyway** (on older macOS, right-click and choose **Open**), or just build it on that Mac.
+
+### One disk image for all five
+
+To install everything with one drag, build a disk image:
+
+```bash
+./tools/make-dmg.sh
+```
+
+It builds each app (running its tests), then writes `dist/AI-Tools-<date>.dmg` and a `.sha256` next to it. Open the image and drag the apps you want onto **Applications**. Add `--skip-build` to reuse the apps you already built. Installing or updating from the image only replaces the app files; your keys, archive and settings live in `~/Library` and are not touched.
+
+The image is for your own Macs. It isn't notarized by Apple (that needs a paid developer account), so on another Mac macOS asks you to approve each app once under **System Settings → Privacy & Security → Open Anyway**.
 
 ## Where each tool keeps your data
 
